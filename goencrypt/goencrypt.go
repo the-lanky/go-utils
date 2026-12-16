@@ -6,8 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"strings"
+	"errors"
+	"fmt"
 )
+
+// ivSize is the size of the initialization vector (the AES block size).
+const ivSize = aes.BlockSize
 
 // GoEncrypt is an interface that defines the methods for encrypting and decrypting data.
 // It is used to encrypt and decrypt data in a secure way.
@@ -21,23 +25,21 @@ type GoEncrypt interface {
 // It is used to encrypt and decrypt data in a secure way.
 type cryp struct {
 	secret string
-	size   []byte
 }
 
 // New is a function that creates a new GoEncrypt instance.
 // It takes a secret string and returns a GoEncrypt instance.
+// The secret is used as the AES key, so it must be exactly
+// 16, 24 or 32 bytes long (AES-128, AES-192 or AES-256).
+// New panics if the secret has any other length.
 func New(secret string) GoEncrypt {
-	bb := make([]byte, 16)
-	rand.Read(bb)
-
-	if len(trimSpace(secret)) < 24 {
-		panic("secret for invt_cryptography must be at least 16 characters long")
+	switch len(secret) {
+	case 16, 24, 32:
+	default:
+		panic(fmt.Sprintf("goencrypt: secret must be exactly 16, 24 or 32 bytes long, got %d", len(secret)))
 	}
 
-	return &cryp{
-		secret: secret,
-		size:   bb,
-	}
+	return &cryp{secret: secret}
 }
 
 // toBytes is a function that converts the data to bytes.
@@ -82,11 +84,18 @@ func (c *cryp) Encrypt(data any) (string, error) {
 		return enc, err
 	}
 
-	cfb := cipher.NewCFBEncrypter(blk, c.size)
-	cText := make([]byte, len(b))
-	cfb.XORKeyStream(cText, b)
+	// A fresh random IV for every message, stored in front of the
+	// ciphertext so Decrypt can read it back.
+	out := make([]byte, ivSize+len(b))
+	iv := out[:ivSize]
+	if _, err := rand.Read(iv); err != nil {
+		return enc, err
+	}
 
-	enc = c.encode(cText)
+	cfb := cipher.NewCFBEncrypter(blk, iv)
+	cfb.XORKeyStream(out[ivSize:], b)
+
+	enc = c.encode(out)
 
 	return enc, nil
 }
@@ -99,12 +108,17 @@ func (c *cryp) Decrypt(data string) ([]byte, error) {
 		return nil, err
 	}
 
-	cText, err := c.decode(data)
+	raw, err := c.decode(data)
 	if err != nil {
 		return nil, err
 	}
 
-	cfb := cipher.NewCFBDecrypter(blk, c.size)
+	if len(raw) < ivSize {
+		return nil, errors.New("goencrypt: ciphertext too short")
+	}
+	iv, cText := raw[:ivSize], raw[ivSize:]
+
+	cfb := cipher.NewCFBDecrypter(blk, iv)
 	plain := make([]byte, len(cText))
 	cfb.XORKeyStream(plain, cText)
 
@@ -120,10 +134,4 @@ func (c *cryp) DecryptFromBytes(data []byte) ([]byte, error) {
 	}
 
 	return dec, nil
-}
-
-// trimSpace is a function that trims the space from the data.
-// It takes a string and returns a string.
-func trimSpace(s string) string {
-	return strings.TrimSpace(s)
 }

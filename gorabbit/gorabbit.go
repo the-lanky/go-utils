@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +22,8 @@ import (
 )
 
 // ConsumerFunc is a type that represents the consumer function.
-// It is used to represent the consumer function.
+// Messages are auto-acknowledged when delivered, so a message whose
+// consumer returns an error or panics is logged and not redelivered.
 type ConsumerFunc func(msg amqp091.Delivery) error
 
 // GoRabbitConsumer is a struct that represents the consumer.
@@ -196,12 +198,13 @@ func (r *rbt) Publish(
 			idxProcess,
 			sb,
 		)
-	} else {
-		r.log.Infof(
-			"[GoRabbit] [%s] Message published successfully",
-			uid,
-		)
+		return err
 	}
+
+	r.log.Infof(
+		"[GoRabbit] [%s] Message published successfully",
+		uid,
+	)
 
 	return nil
 }
@@ -283,89 +286,84 @@ func (r *rbt) Listen(consumers GoRabbitConsumerMessages) {
 
 // consumeMessages is a function that consumes the messages.
 // It takes a GoRabbitConsumerMessages, a string, and a channel of amqp091.Delivery and returns nothing.
-// This is used to consume the messages.
+// Each message is handled by handleDelivery, which recovers from panics,
+// so one bad message never stops the queue or touches other queues.
+// The loop ends only when the broker closes the delivery channel.
 func (r *rbt) consumeMessages(
 	consumers GoRabbitConsumerMessages,
 	queue string,
 	msgs <-chan amqp091.Delivery,
 ) {
-	var (
-		topic     string
-		messageId string
-		mu        sync.Mutex
+	for msg := range msgs {
+		r.handleDelivery(consumers, queue, msg)
+	}
+	r.log.Errorf("[GoRabbit] Queue '%s' delivery channel closed, consumer stopped", queue)
+}
 
-		delay = 5000 * time.Millisecond
-	)
+// handleDelivery runs the consumer registered for one message.
+// A panic in the consumer is recovered and logged with its stack; the
+// message is lost (deliveries are auto-acked) and the next one is handled.
+func (r *rbt) handleDelivery(
+	consumers GoRabbitConsumerMessages,
+	queue string,
+	msg amqp091.Delivery,
+) {
+	messageId := msg.MessageId
+	topic := msg.RoutingKey
 
-	defer func(id *string, t *string) {
+	defer func() {
 		if rc := recover(); rc != nil {
 			r.log.Errorf(
-				"[GoRabbit] [%s] [%s] Consumer panic: %v",
-				*id,
-				*t,
+				"[GoRabbit] [%s] [%s] Consumer panic: %v\n%s",
+				messageId,
+				topic,
 				rc,
+				debug.Stack(),
 			)
-			r.log.Info("[GoRabbit] Rejoin rabbitmq...")
-			time.Sleep(delay)
-			r.Listen(consumers)
 		}
-	}(&messageId, &topic)
+	}()
 
-	for msg := range msgs {
-		mu.Lock()
+	r.log.Infof(
+		"[GoRabbit] [%s] [%s] Consuming topic...",
+		messageId,
+		topic,
+	)
 
-		messageId = msg.MessageId
-		topic = msg.RoutingKey
-
-		r.log.Infof(
-			"[GoRabbit] [%s] [%s] Consuming topic...",
+	consumer, ok := consumers[queue][topic]
+	if !ok {
+		r.log.Errorf(
+			"[GoRabbit] [%s] [%s] Consumer not found",
 			messageId,
 			topic,
 		)
+		return
+	}
 
-		qu := consumers[queue]
-
-		if _, ok := qu[topic]; !ok {
+	if r.withMessageEncryption {
+		decrypted, err := r.cr.decrypt(string(msg.Body))
+		if err != nil {
 			r.log.Errorf(
-				"[GoRabbit] [%s] [%s] Consumer not found",
-				messageId,
-				topic,
-			)
-			mu.Unlock()
-			continue
-		}
-
-		if r.withMessageEncryption {
-			decrypted, err := r.cr.decrypt(string(msg.Body))
-			if err != nil {
-				r.log.Errorf(
-					"[GoRabbit] [%s] [%s] Error decrypting message: %s",
-					messageId,
-					topic,
-					err.Error(),
-				)
-				mu.Unlock()
-				continue
-			}
-			msg.Body = decrypted
-		}
-
-		if r.conf.Debug {
-			r.log.Info(string(msg.Body))
-		}
-
-		if err := qu[topic].Consume(msg); err != nil {
-			r.log.Errorf(
-				"[GoRabbit] [%s] [%s] Error consuming message: %s",
+				"[GoRabbit] [%s] [%s] Error decrypting message: %s",
 				messageId,
 				topic,
 				err.Error(),
 			)
-			mu.Unlock()
-			continue
+			return
 		}
+		msg.Body = decrypted
+	}
 
-		mu.Unlock()
+	if r.conf.Debug {
+		r.log.Info(string(msg.Body))
+	}
+
+	if err := consumer.Consume(msg); err != nil {
+		r.log.Errorf(
+			"[GoRabbit] [%s] [%s] Error consuming message: %s",
+			messageId,
+			topic,
+			err.Error(),
+		)
 	}
 }
 
@@ -423,8 +421,16 @@ func New(
 	log *logrus.Logger,
 ) GoRabbit {
 	if log == nil {
-		gologger.New()
-		log = gologger.Logger
+		log = gologger.NewLogger(
+			gologger.SetServiceName("GoRabbit"),
+		)
+	}
+
+	withMessageEncryption := len(opt.Secret) > 0
+	if withMessageEncryption {
+		if err := validateKey(opt.Secret); err != nil {
+			log.Fatalf("[GoRabbit] Invalid secret: %s", err.Error())
+		}
 	}
 
 	dsn := fmt.Sprintf(
@@ -445,14 +451,6 @@ func New(
 		log.Fatalf("[GoRabbit] Error opening channel: %s", err.Error())
 	}
 
-	if len(opt.Secret) > 0 {
-		if len(opt.Secret) < 24 {
-			log.Fatalf("[GoRabbit] Secret must be at least 24 characters long")
-		}
-	}
-
-	withMessageEncryption := len(opt.Secret) > 0
-
 	return &rbt{
 		acn:                   conn,
 		ach:                   ch,
@@ -467,7 +465,6 @@ func New(
 // It is used to represent the crypto.
 type crypto struct {
 	secret string
-	size   []byte
 }
 
 // toBytes is a function that converts the data to bytes.
@@ -502,13 +499,7 @@ func (c *crypto) getBlock() (cipher.Block, error) {
 // It takes a any and returns a []byte and an error.
 // This is used to encrypt the message.
 func (c *crypto) encrypt(message any) ([]byte, error) {
-	var (
-		enc  string
-		encB []byte
-		err  error
-	)
-
-	b, err := c.toBytes(message)
+	plaintext, err := c.toBytes(message)
 	if err != nil {
 		return nil, err
 	}
@@ -518,47 +509,65 @@ func (c *crypto) encrypt(message any) ([]byte, error) {
 		return nil, err
 	}
 
-	cfb := cipher.NewCFBEncrypter(blk, c.size)
-	cText := make([]byte, len(b))
-	cfb.XORKeyStream(cText, b)
+	iv := make([]byte, ivSize)
+	if _, err := rand.Read(iv); err != nil {
+		return nil, err
+	}
 
-	enc = c.encode(cText)
-	encB = []byte(enc)
+	cfb := cipher.NewCFBEncrypter(blk, iv)
+	ciphertext := make([]byte, len(plaintext))
+	cfb.XORKeyStream(ciphertext, plaintext)
 
-	return encB, nil
+	// Prepend IV to ciphertext so decrypt can extract it
+	encrypted := append(iv, ciphertext...)
+	return []byte(c.encode(encrypted)), nil
 }
 
 // decrypt is a function that decrypts the message.
 // It takes a string and returns a []byte and an error.
 // This is used to decrypt the message.
 func (c *crypto) decrypt(message string) ([]byte, error) {
+	ciphertext, err := c.decode(message)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(ciphertext) < ivSize {
+		return nil, errors.New("ciphertext too short")
+	}
+
+	iv := ciphertext[:ivSize]
+	ciphertext = ciphertext[ivSize:]
+
 	blk, err := c.getBlock()
 	if err != nil {
 		return nil, err
 	}
 
-	cText, err := c.decode(message)
-	if err != nil {
-		return nil, err
+	cfb := cipher.NewCFBDecrypter(blk, iv)
+	plaintext := make([]byte, len(ciphertext))
+	cfb.XORKeyStream(plaintext, ciphertext)
+
+	return plaintext, nil
+}
+
+const ivSize = 16
+
+// validateKey checks that the secret can be used as an AES key.
+// AES accepts only keys of exactly 16, 24 or 32 bytes (AES-128/192/256).
+func validateKey(secret string) error {
+	switch len(secret) {
+	case 16, 24, 32:
+		return nil
+	default:
+		return fmt.Errorf("secret must be exactly 16, 24 or 32 bytes long, got %d", len(secret))
 	}
-
-	cfb := cipher.NewCFBDecrypter(blk, c.size)
-	plain := make([]byte, len(cText))
-	cfb.XORKeyStream(plain, cText)
-
-	return plain, nil
 }
 
 // initCrypto is a function that initializes the crypto.
 // It takes a string and returns a *crypto.
-// This is used to initialize the crypto.
+// The secret may be empty when message encryption is disabled;
+// in that case only toBytes is used.
 func initCrypto(secret string) *crypto {
-	bb := make([]byte, 16)
-	rand.Read(bb)
-
-	if len(strings.TrimSpace(secret)) < 24 {
-		panic("secret for encryption must be at least 24 characters long")
-	}
-
-	return &crypto{secret: secret, size: bb}
+	return &crypto{secret: secret}
 }

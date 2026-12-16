@@ -1,6 +1,9 @@
 package goerror
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // GoFiberErrorCode is a type that represents the error code for the GoFiberErrorCommon.
 // It is used to represent the error code for the GoFiberErrorCommon.
@@ -58,6 +61,18 @@ func ComposeClientError(code GoFiberErrorCode, err error) *GoFiberErrorCommon {
 		sm any                 = "Unknown error"
 		oe *GoFiberErrorCommon = errDict.errorCodes[code]
 	)
+	// An error that is already a GoFiberErrorCommon keeps its own message
+	// and trace; wrapping it again would nest "Error: ..., Trace: ..."
+	// inside itself.
+	var existing *GoFiberErrorCommon
+	if errors.As(err, &existing) && existing != nil && oe != nil {
+		if existing.ErrorMessage == nil {
+			msg := existing.ClientMessage
+			existing.ErrorMessage = &msg
+		}
+		return existing
+	}
+
 	if err != nil {
 		ori := err.Error()
 		em = &ori
@@ -78,12 +93,6 @@ func ComposeClientError(code GoFiberErrorCode, err error) *GoFiberErrorCommon {
 			ErrorMessage:  em,
 			ErrorStack:    et,
 		}
-	}
-
-	if _e, ok := err.(*GoFiberErrorCommon); ok {
-		_e.ErrorMessage = em
-		_e.ErrorStack = et
-		return _e
 	}
 
 	return &GoFiberErrorCommon{

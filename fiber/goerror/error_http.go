@@ -52,3 +52,19 @@ func getHttpStatusName(status int) string {
 	}
 	return "INTERNAL_SERVER_ERROR"
 }
+
+// fromFiberError converts one of Fiber's own errors (404 for an unknown
+// route, 405, 400 from a failed bind, fiber.ErrUnauthorized, ...) into the
+// usual error response, keeping its status code and message.
+func fromFiberError(fe *fiber.Error) GoFiberErrorHttp {
+	msg := fe.Message
+	return GoFiberErrorHttp{
+		GoFiberErrorCommon: GoFiberErrorCommon{
+			ClientMessage: msg,
+			ErrorCode:     UNKNOWN_ERROR,
+			ErrorMessage:  &msg,
+		},
+		StatusCode: fe.Code,
+		StatusName: getHttpStatusName(fe.Code),
+	}
+}

@@ -68,7 +68,11 @@ func CreateLogger(
 	headers = c.GetReqHeaders()
 	host = string(req.Host())
 	path = string(req.URI().Path())
-	reqId := c.Locals(fiber.HeaderXRequestID).(string)
+	reqIdVal := c.Locals(fiber.HeaderXRequestID)
+	var reqId string
+	if s, ok := reqIdVal.(string); ok {
+		reqId = s
+	}
 
 	if req.URI().QueryString() != nil {
 		_q := string(req.URI().QueryString())

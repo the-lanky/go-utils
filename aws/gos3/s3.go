@@ -3,6 +3,7 @@ package gos3
 import (
 	"context"
 	"mime/multipart"
+	"strings"
 
 	"github.com/the-lanky/go-utils/gologger"
 
@@ -36,10 +37,9 @@ func InitGoS3(
 	log *logrus.Logger,
 ) {
 	if log == nil {
-		gologger.New(
+		log = gologger.NewLogger(
 			gologger.SetServiceName("GoS3"),
 		)
-		log = gologger.Logger
 	}
 
 	cnf, er := config.LoadDefaultConfig(
@@ -84,10 +84,7 @@ func (g *gos3) UploadFile(
 	file multipart.File,
 ) (*GoS3UploadFileResult, error) {
 	u := manager.NewUploader(g.client)
-	uploadDest := g.conf.ProjectName
-	if len(bucket) > 0 {
-		uploadDest += bucket
-	}
+	uploadDest := bucketName(g.conf.ProjectName, bucket)
 	res, err := u.Upload(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(uploadDest),
 		Key:    aws.String(key),
@@ -104,4 +101,22 @@ func (g *gos3) UploadFile(
 		ID:       res.UploadID,
 		Location: res.Location,
 	}, nil
+}
+
+// bucketName builds the destination bucket from the project name and an
+// optional bucket suffix, joined with "-" (for example "myproject-images").
+// Leading "-" or "." in the suffix is dropped, so callers that already
+// passed "-images" get the same result. With no project name the suffix is
+// used alone.
+func bucketName(projectName, bucket string) string {
+	bucket = strings.TrimLeft(strings.TrimSpace(bucket), "-.")
+	projectName = strings.TrimSpace(projectName)
+	switch {
+	case bucket == "":
+		return projectName
+	case projectName == "":
+		return bucket
+	default:
+		return projectName + "-" + bucket
+	}
 }

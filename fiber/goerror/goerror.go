@@ -1,6 +1,8 @@
 package goerror
 
 import (
+	"errors"
+
 	"github.com/the-lanky/go-utils/gologger"
 
 	"github.com/gofiber/fiber/v3"
@@ -12,31 +14,38 @@ import (
 // This is used to handle the error.
 func NewErrorHandler(log *logrus.Logger) func(c fiber.Ctx, err error) error {
 	if log == nil {
-		gologger.New(
+		log = gologger.NewLogger(
 			gologger.SetServiceName("GoError"),
 		)
-		log = gologger.Logger
 	}
 	fn := func(c fiber.Ctx, err error) error {
-		status := fiber.StatusInternalServerError
-		_e, ok := err.(*GoFiberErrorCommon)
-		if ok {
-			status = _e.GetStatusCode()
-		} else {
-			_e = ComposeClientError(UNKNOWN_ERROR, err)
+		var (
+			httpErr GoFiberErrorHttp
+			appErr  *GoFiberErrorCommon
+			fiberEr *fiber.Error
+		)
+		switch {
+		case errors.As(err, &appErr) && appErr != nil:
+			httpErr = appErr.ToGoFiberErrorHttp()
+		case errors.As(err, &fiberEr) && fiberEr != nil:
+			httpErr = fromFiberError(fiberEr)
+		default:
+			httpErr = ComposeClientError(UNKNOWN_ERROR, err).ToGoFiberErrorHttp()
 		}
-		httpErr := _e.ToGoFiberErrorHttp()
+
+		// Set the status first so the error log records the real one.
+		c.Status(httpErr.StatusCode)
 
 		gologger.CreateLogger(
 			c,
 			"error",
 			log,
 			httpErr,
-			_e.ErrorMessage,
-			_e.ErrorStack,
+			httpErr.ErrorMessage,
+			httpErr.ErrorStack,
 		)
 
-		return c.Status(status).JSON(httpErr)
+		return c.JSON(httpErr)
 	}
 	return fn
 }
