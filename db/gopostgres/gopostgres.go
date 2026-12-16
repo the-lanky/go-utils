@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/the-lanky/go-utils/gologger"
+	"github.com/the-lanky/go-utils/v2/gologger"
 
 	"github.com/sirupsen/logrus"
 	"gorm.io/driver/postgres"

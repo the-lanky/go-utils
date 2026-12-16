@@ -2,15 +2,30 @@
 
 ![GitHub tag (latest by date)](https://img.shields.io/github/v/tag/the-lanky/go-utils?label=version)
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/the-lanky/go-utils.svg)](https://pkg.go.dev/github.com/the-lanky/go-utils)
+[![Go Reference](https://pkg.go.dev/badge/github.com/the-lanky/go-utils/v2.svg)](https://pkg.go.dev/github.com/the-lanky/go-utils/v2)
 
 Helpers for Go services built on [Fiber v3](https://github.com/gofiber/fiber): logging, HTTP middleware, error and response formats, and clients for Postgres, Redis, RabbitMQ, MinIO, S3 and SMTP.
 
 ```sh
-go get github.com/the-lanky/go-utils
+go get github.com/the-lanky/go-utils/v2
+```
+
+```go
+import "github.com/the-lanky/go-utils/v2/gologger"
 ```
 
 Requires Go 1.24 or newer.
+
+## Upgrading from v1
+
+Change imports from `github.com/the-lanky/go-utils/...` to `github.com/the-lanky/go-utils/v2/...`, then check these changes:
+
+- **Encrypted format** (`gorabbit`, `goencrypt`): each message now carries a random IV in front of the ciphertext. Data and messages encrypted with v1 can't be decrypted by v2, so upgrade every publisher and consumer together.
+- **Secret length**: secrets must be exactly 16, 24 or 32 bytes; any other length stops the program at startup. An empty `gorabbit` secret now turns encryption off instead of crashing.
+- **S3 bucket name**: `ProjectName` and the bucket argument are joined with `-` (`myproject-images`, not `myprojectimages`).
+- **Errors**: Fiber's own errors (404 unknown route, 401, …) now keep their status instead of becoming 500.
+- **Logging**: Postgres production query logging is at Warn level; packages given a nil logger no longer replace `gologger.Logger`.
+- **Startup checks**: `goredis.New` stops the program if Redis is unreachable.
 
 ## Conventions
 
