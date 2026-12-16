@@ -3,6 +3,7 @@ package gopostgres
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"gorm.io/gorm"
 )
@@ -37,7 +38,14 @@ func (t *trx) rollback(tx *gorm.DB) error {
 // WithTransaction is a method that wraps the WithTransaction method in the trx struct.
 // It is used to wrap the WithTransaction method in the trx struct.
 func (t *trx) WithTransaction(ctx context.Context, fn func(tx *gorm.DB) error) error {
+	if t == nil || t.db == nil {
+		return errors.New("gopostgres: transaction has no database, call NewGoPostgresTransaction or SetupPostgreTransaction first")
+	}
+
 	tx := t.begin(ctx)
+	if tx.Error != nil {
+		return tx.Error
+	}
 
 	defer func() {
 		if r := recover(); r != nil {
@@ -58,20 +66,32 @@ func (t *trx) WithTransaction(ctx context.Context, fn func(tx *gorm.DB) error) e
 	return nil
 }
 
+// GoPostgresTransaction is the default transaction helper, returned by
+// GoTransaction(""). It is set by NewGoPostgresTransaction.
 var GoPostgresTransaction = &trx{}
 
-// NewGoPostgresTransaction is a function that returns a new GoPostgresTransactionInterface.
-// It is used to wrap the WithTransaction method in the trx struct.
-func NewGoPostgresTransaction(db *gorm.DB) GoPostgresTransactionInterface {
-	GoPostgresTransaction.db = db
-	return GoPostgresTransaction
-}
+var (
+	trxMu                  sync.RWMutex
+	mGoPostgresTransaction map[string]*trx = make(map[string]*trx)
+)
 
-var mGoPostgresTransaction map[string]*trx = make(map[string]*trx)
+// NewGoPostgresTransaction returns a new transaction helper for db and makes
+// it the default one returned by GoTransaction("").
+// Each call returns its own instance, so helpers returned earlier keep
+// using the database they were created with.
+func NewGoPostgresTransaction(db *gorm.DB) GoPostgresTransactionInterface {
+	t := &trx{db: db}
+	trxMu.Lock()
+	GoPostgresTransaction = t
+	trxMu.Unlock()
+	return t
+}
 
 // SetupPostgreTransaction is a function that sets up the transaction for a connection.
 // It is used to set up the transaction for a connection.
 func SetupPostgreTransaction(connections map[string]*gorm.DB) {
+	trxMu.Lock()
+	defer trxMu.Unlock()
 	for connection, db := range connections {
 		mGoPostgresTransaction[connection] = &trx{db: db}
 	}
@@ -80,6 +100,8 @@ func SetupPostgreTransaction(connections map[string]*gorm.DB) {
 // GetPostgreTransaction is a function that returns the transaction for a connection.
 // It is used to get the transaction for a connection.
 func GetPostgreTransaction(connectionName string) (*trx, error) {
+	trxMu.RLock()
+	defer trxMu.RUnlock()
 	if conn, ok := mGoPostgresTransaction[connectionName]; ok {
 		return conn, nil
 	} else {
@@ -90,6 +112,8 @@ func GetPostgreTransaction(connectionName string) (*trx, error) {
 // GoTransaction is a function that returns the transaction for a connection.
 // It is used to get the transaction for a connection.
 func GoTransaction(connectionName string) GoPostgresTransactionInterface {
+	trxMu.RLock()
+	defer trxMu.RUnlock()
 	if len(connectionName) == 0 {
 		return GoPostgresTransaction
 	} else {

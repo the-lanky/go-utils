@@ -59,11 +59,10 @@ type rds struct {
 // This is used to create a new GoRedis.
 func New(conf GoRedisConfig, log *logrus.Logger, withDebug bool) GoRedis {
 	if log == nil {
-		gologger.New(
+		log = gologger.NewLogger(
 			gologger.SetIsProduction(true),
 			gologger.SetServiceName("GoRedis"),
 		)
-		log = gologger.Logger
 	}
 	client := redis.NewClient(&redis.Options{
 		Addr:         conf.Addr,
@@ -76,6 +75,14 @@ func New(conf GoRedisConfig, log *logrus.Logger, withDebug bool) GoRedis {
 		WriteTimeout: 10 * time.Second,
 		PoolTimeout:  10 * time.Second,
 	})
+
+	// Verify connection is actually working
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := client.Ping(ctx).Err(); err != nil {
+		log.Fatalf("[GoRedis] Failed to connect to Redis %s: %+v", fmt.Sprintf("redis://%s/%d", conf.Addr, conf.Database), err)
+	}
 
 	log.Infof("[GoRedis] Connected to Redis %s...", fmt.Sprintf("redis://%s/%d", conf.Addr, conf.Database))
 

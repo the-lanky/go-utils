@@ -2,6 +2,7 @@ package gomail
 
 import (
 	"bytes"
+	"errors"
 	"path/filepath"
 	"text/template"
 
@@ -30,11 +31,23 @@ type SendMailOption struct {
 // mailConf is a variable that represents the configuration for the GoMail.
 var mailConf GoMailConfig
 
+// dialer is a reusable SMTP dialer.
+// It is initialized once in Init() and reused for all emails.
+var dialer *mail.Dialer
+
 // Init is a function that initializes the GoMail.
 // It takes a GoMailConfig and returns an error.
 // This is used to initialize the GoMail.
 func Init(conf GoMailConfig) {
 	mailConf = conf
+	dialer = mail.NewDialer(
+		conf.Host,
+		conf.Port,
+		conf.Username,
+		conf.Password,
+	)
+	// gomail uses STARTTLS when the server offers it, checked against the
+	// system CA pool, and implicit TLS on port 465.
 }
 
 // NewEmail is a function that creates a new SendMailOption.
@@ -74,18 +87,26 @@ func (o *SendMailOption) LoadTemplate(templateName string, data any) error {
 // It takes a body and returns an error.
 // This is used to send an email.
 func (o *SendMailOption) SendMail(body string) error {
-	// Create a new dialer.
-	d := mail.NewDialer(
-		mailConf.Host,
-		mailConf.Port,
-		mailConf.Username,
-		mailConf.Password,
-	)
+	if dialer == nil {
+		return errors.New("gomail: Init must be called before SendMail")
+	}
+
+	from := o.From
+	if from == "" {
+		from = mailConf.From
+	}
+	if from == "" {
+		return errors.New("gomail: no sender, set From on the email or in GoMailConfig")
+	}
+	if len(o.To) == 0 {
+		return errors.New("gomail: no recipients")
+	}
+
 	// Create a new message.
 	m := mail.NewMessage()
 
 	// Set the headers.
-	m.SetHeader("From", o.From)
+	m.SetHeader("From", from)
 	m.SetHeader("To", o.To...)
 	m.SetHeader("Subject", o.Subject)
 	m.SetHeader("Content-Type", "text/html; charset=utf-8")
@@ -102,8 +123,8 @@ func (o *SendMailOption) SendMail(body string) error {
 		m.Attach(attachment)
 	}
 
-	// Send the email.
-	if err := d.DialAndSend(m); err != nil {
+	// Send the email using the reusable dialer.
+	if err := dialer.DialAndSend(m); err != nil {
 		return err
 	}
 

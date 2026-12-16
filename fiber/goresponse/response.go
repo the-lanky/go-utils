@@ -31,7 +31,7 @@ func buildMeta(
 	total int,
 ) *HttpMetaResponse {
 	totalPage := 1
-	if total > 0 {
+	if total > 0 && perPage > 0 {
 		totalPage = int(math.Ceil(float64(total) / float64(perPage)))
 	}
 	return &HttpMetaResponse{

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/mattn/go-colorable"
@@ -16,7 +17,34 @@ const (
 	logsFileName = "app"
 )
 
+// Logger is the global logger set by New.
+// Packages in this module never replace it: when they are given a nil
+// logger they build their own with NewLogger.
 var Logger *logrus.Logger
+
+var (
+	logFilesMu sync.Mutex
+	logFiles   = make(map[string]*lumberjack.Logger)
+)
+
+// sharedLogFile returns one lumberjack writer per file name, so several
+// loggers writing to the same file do not rotate it independently.
+func sharedLogFile(filename string) *lumberjack.Logger {
+	logFilesMu.Lock()
+	defer logFilesMu.Unlock()
+	if lf, ok := logFiles[filename]; ok {
+		return lf
+	}
+	lf := &lumberjack.Logger{
+		Filename:   filename,
+		MaxSize:    10,
+		MaxBackups: 3,
+		MaxAge:     28,
+		Compress:   true,
+	}
+	logFiles[filename] = lf
+	return lf
+}
 
 // config represents the configuration for the logger.
 type config struct {
@@ -102,10 +130,17 @@ func (h *LogFileHook) Fire(entry *logrus.Entry) error {
 	return nil
 }
 
-func New(opts ...Option) {
+// New builds a logger, stores it in the global Logger and returns it.
+func New(opts ...Option) *logrus.Logger {
+	Logger = NewLogger(opts...)
+	return Logger
+}
+
+// NewLogger builds and returns a logger without touching the global Logger.
+func NewLogger(opts ...Option) *logrus.Logger {
 	cnf := &config{
 		isProduction: false,
-		serviceName:  "i-Invite Service",
+		serviceName:  "app",
 		fields:       make(map[string]any),
 	}
 	for _, opt := range opts {
@@ -128,13 +163,7 @@ func New(opts ...Option) {
 
 	// Setup log file
 	date := time.Now().Format("2006-01-02")
-	logFile := &lumberjack.Logger{
-		Filename:   fmt.Sprintf("%s/%s-%s.log", logsRootDir, logsFileName, date),
-		MaxSize:    10,
-		MaxBackups: 3,
-		MaxAge:     28,
-		Compress:   true,
-	}
+	logFile := sharedLogFile(fmt.Sprintf("%s/%s-%s.log", logsRootDir, logsFileName, date))
 
 	if len(cnf.serviceName) > 0 {
 		cnf.fields["serviceName"] = cnf.serviceName
@@ -157,5 +186,5 @@ func New(opts ...Option) {
 	})
 	log.SetOutput(colorable.NewColorableStdout())
 
-	Logger = log
+	return log
 }

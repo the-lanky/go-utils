@@ -35,10 +35,9 @@ type HttpResponseLog struct {
 // It is used to return a fiber.Handler.
 func HttpLogger(log *logrus.Logger) fiber.Handler {
 	if log == nil {
-		gologger.New(
+		log = gologger.NewLogger(
 			gologger.SetServiceName("HttpLogger"),
 		)
-		log = gologger.Logger
 	}
 
 	fn := func(c fiber.Ctx) error {

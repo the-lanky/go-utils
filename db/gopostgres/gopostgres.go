@@ -7,6 +7,7 @@ import (
 	golog "log"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/the-lanky/go-utils/gologger"
@@ -52,12 +53,11 @@ func New(
 	log *logrus.Logger,
 ) GoPostgres {
 	if log == nil {
-		gologger.New(
+		log = gologger.NewLogger(
 			gologger.SetIsProduction(isProduction),
 			gologger.SetServiceName("GoPostgres Database"),
 			gologger.SetPrettyPrint(true),
 		)
-		log = gologger.Logger
 	}
 
 	log.Info("[GoPostgres] Creating database connection...")
@@ -110,7 +110,8 @@ func New(
 	)
 
 	if isProduction {
-		log_level = grmlog.Info
+		// In production only log slow queries, warnings and errors.
+		log_level = grmlog.Warn
 	}
 
 	if config.SlowSqlThreshold > 0 {
@@ -250,7 +251,6 @@ func (p *postgre) Close() {
 	if sql := p.sql; sql != nil {
 		if err := sql.Close(); err != nil {
 			p.log.Errorf("[GoPostgres] Error closing database connection: %v", err)
-			os.Exit(1)
 		} else {
 			p.log.Info("[GoPostgres] Database connection closed successfully")
 		}
@@ -261,13 +261,22 @@ func trimString(s string) string {
 	return strings.TrimSpace(s)
 }
 
+// GoPostgresConnection holds named connections.
+// Use SetupPostgreConnection and GetPostgreConnection rather than
+// touching the map directly; they are safe for concurrent use.
 var GoPostgresConnection map[string]*gorm.DB = make(map[string]*gorm.DB)
 
+var connectionsMu sync.RWMutex
+
 func SetupPostgreConnection(connectionName string, db *gorm.DB) {
+	connectionsMu.Lock()
+	defer connectionsMu.Unlock()
 	GoPostgresConnection[connectionName] = db
 }
 
 func GetPostgreConnection(connectionName string) (*gorm.DB, error) {
+	connectionsMu.RLock()
+	defer connectionsMu.RUnlock()
 	if conn, ok := GoPostgresConnection[connectionName]; ok {
 		return conn, nil
 	} else {

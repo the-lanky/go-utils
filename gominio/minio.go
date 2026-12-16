@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -41,10 +42,9 @@ var GoMinioClient *gminio
 // InitGoMinio is a function that initializes the GoMinio client.
 func InitGoMinio(config GoMinioConfig, log *logrus.Logger) {
 	if log == nil {
-		gologger.New(
+		log = gologger.NewLogger(
 			gologger.SetServiceName("GoMinio"),
 		)
-		log = gologger.Logger
 	}
 	c, er := minio.New(config.Endpoint, &minio.Options{
 		Creds:  credentials.NewStaticV4(config.AccessKey, config.SecretKey, ""),
@@ -120,9 +120,10 @@ func (g *gminio) UploadFile(
 }
 
 // GetFile is a function that gets a file from Minio.
-// It returns a pointer to the file and an error if the file is not found.
-// If the file is not found, it returns nil, nil.
-// If the file is found, it returns the file and nil.
+// It downloads the object into a temporary file and returns it opened and
+// positioned at the start. The caller must close the file and may remove it
+// with os.Remove(file.Name()).
+// Any failure, including a missing object, is returned as an error.
 func (g *gminio) GetFile(
 	ctx context.Context,
 	location string,
@@ -141,17 +142,26 @@ func (g *gminio) GetFile(
 	_, err = buff.ReadFrom(obj)
 	if err != nil {
 		g.log.Errorf("[GoMinio] Error reading file: %+v", err)
-		return nil, nil
+		return nil, err
 	}
 
+	// The random part goes first so the extension is kept, and only the
+	// base name is used because CreateTemp rejects path separators.
 	var file *os.File
-	file, err = os.CreateTemp("", key)
+	file, err = os.CreateTemp("", "*-"+filepath.Base(key))
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
 	_, err = file.Write(buff.Bytes())
 	if err != nil {
+		file.Close()
+		return nil, err
+	}
+
+	// Reset file pointer to the beginning for reading
+	_, err = file.Seek(0, io.SeekStart)
+	if err != nil {
+		file.Close()
 		return nil, err
 	}
 
@@ -170,7 +180,8 @@ func (g *gminio) ExtractFileInfo(f *os.File) (*ExtractedFileInfo, error) {
 	}
 	size := file.Size()
 	buffer := make([]byte, size)
-	_, err = f.Read(buffer)
+	// Read the whole file from the start, whatever the current offset is.
+	_, err = io.ReadFull(io.NewSectionReader(f, 0, size), buffer)
 	if err != nil {
 		g.log.Errorf("[GoMinio] Error reading file: %+v", err)
 		return nil, err
@@ -201,7 +212,7 @@ func (g *gminio) MExtractFileInfo(f *multipart.FileHeader) (*ExtractedFileInfo, 
 		return nil, err
 	}
 	defer file.Close()
-	_, err = file.Read(buffer)
+	_, err = io.ReadFull(file, buffer)
 	if err != nil {
 		g.log.Errorf("[GoMinio] Error reading file: %+v", err)
 		return nil, err
