@@ -2,72 +2,88 @@ package gopostgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"sync"
 
 	"gorm.io/gorm"
 )
 
-// GoPostgresTransactionInterface is an interface that wraps the WithTransaction method.
-// It is used to wrap the WithTransaction method in the trx struct.
+// GoPostgresTransactionInterface runs functions inside a database transaction.
+// The transaction is committed when the function returns nil and rolled back
+// when it returns an error or panics (the panic is then re-raised).
 type GoPostgresTransactionInterface interface {
-	WithTransaction(ctx context.Context, fn func(tx *gorm.DB) error) error
+	// WithTransaction passes the transaction to fn as a *gorm.DB.
+	WithTransaction(ctx context.Context, fn func(tx *gorm.DB) error, opts ...*sql.TxOptions) error
+	// Run carries the transaction in the ctx given to fn; repositories get it
+	// with Conn(ctx, db).
+	Run(ctx context.Context, fn func(ctx context.Context) error, opts ...*sql.TxOptions) error
 }
 
-// trx is a struct that wraps the gorm.DB and implements the GoPostgresTransactionInterface interface.
-// It is used to wrap the WithTransaction method in the trx struct.
+// trx runs transactions on one database.
 type trx struct {
 	db *gorm.DB
 }
 
-// begin is a method that returns a new gorm.DB with the context.
-func (t *trx) begin(ctx context.Context) *gorm.DB {
-	return t.db.WithContext(ctx).Begin()
-}
+var errNoDatabase = errors.New("gopostgres: transaction has no database, call NewGoPostgresTransaction or Register first")
 
-// commit is a method that commits the transaction.
-func (t *trx) commit(tx *gorm.DB) error {
-	return tx.Commit().Error
-}
+// txKey identifies the transaction a ctx carries for one connection pool, so
+// several databases can each have their own transaction in the same ctx.
+type txKey struct{ pool *sql.DB }
 
-// rollback is a method that rolls back the transaction.
-func (t *trx) rollback(tx *gorm.DB) error {
-	return tx.Rollback().Error
-}
-
-// WithTransaction is a method that wraps the WithTransaction method in the trx struct.
-// It is used to wrap the WithTransaction method in the trx struct.
-func (t *trx) WithTransaction(ctx context.Context, fn func(tx *gorm.DB) error) error {
+// WithTransaction runs fn in a transaction. If ctx already carries a
+// transaction on this database (from Run), fn runs in a savepoint inside it
+// and opts are ignored.
+func (t *trx) WithTransaction(ctx context.Context, fn func(tx *gorm.DB) error, opts ...*sql.TxOptions) error {
 	if t == nil || t.db == nil {
-		return errors.New("gopostgres: transaction has no database, call NewGoPostgresTransaction or SetupPostgreTransaction first")
+		return errNoDatabase
 	}
+	return Conn(ctx, t.db).Transaction(fn, opts...)
+}
 
-	tx := t.begin(ctx)
-	if tx.Error != nil {
-		return tx.Error
+// Run runs fn in a transaction and gives it a ctx that carries the
+// transaction. If ctx already carries a transaction on this database, fn runs
+// in a savepoint inside it: an error rolls back only fn's work, and opts are
+// ignored.
+func (t *trx) Run(ctx context.Context, fn func(ctx context.Context) error, opts ...*sql.TxOptions) error {
+	if t == nil || t.db == nil {
+		return errNoDatabase
 	}
+	pool, err := t.db.DB()
+	if err != nil {
+		return err
+	}
+	key := txKey{pool}
 
-	defer func() {
-		if r := recover(); r != nil {
-			t.rollback(tx)
-			panic(r)
+	base := t.db
+	if tx, ok := ctx.Value(key).(*gorm.DB); ok {
+		base = tx
+	}
+	return base.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return fn(context.WithValue(ctx, key, tx))
+	}, opts...)
+}
+
+// Conn returns the transaction ctx carries for db (see Run), or db itself,
+// both bound to ctx. Repositories call it so they work the same inside and
+// outside a transaction:
+//
+//	func (r *repo) Create(ctx context.Context, o *Order) error {
+//		return gopostgres.Conn(ctx, r.db).Create(o).Error
+//	}
+func Conn(ctx context.Context, db *gorm.DB) *gorm.DB {
+	if pool, err := db.DB(); err == nil {
+		if tx, ok := ctx.Value(txKey{pool}).(*gorm.DB); ok {
+			return tx.WithContext(ctx)
 		}
-	}()
-
-	if err := fn(tx); err != nil {
-		t.rollback(tx)
-		return err
 	}
-
-	if err := t.commit(tx); err != nil {
-		return err
-	}
-
-	return nil
+	return db.WithContext(ctx)
 }
 
 // GoPostgresTransaction is the default transaction helper, returned by
 // GoTransaction(""). It is set by NewGoPostgresTransaction.
+//
+// Deprecated: keep the value NewGoPostgresTransaction returns instead.
 var GoPostgresTransaction = &trx{}
 
 var (
@@ -87,8 +103,9 @@ func NewGoPostgresTransaction(db *gorm.DB) GoPostgresTransactionInterface {
 	return t
 }
 
-// SetupPostgreTransaction is a function that sets up the transaction for a connection.
-// It is used to set up the transaction for a connection.
+// SetupPostgreTransaction sets up a transaction helper for each named database.
+//
+// Deprecated: use Register.
 func SetupPostgreTransaction(connections map[string]*gorm.DB) {
 	trxMu.Lock()
 	defer trxMu.Unlock()
@@ -97,29 +114,25 @@ func SetupPostgreTransaction(connections map[string]*gorm.DB) {
 	}
 }
 
-// GetPostgreTransaction is a function that returns the transaction for a connection.
-// It is used to get the transaction for a connection.
+// GetPostgreTransaction returns the transaction helper for a named database.
+//
+// Deprecated: use Transaction.
 func GetPostgreTransaction(connectionName string) (*trx, error) {
-	trxMu.RLock()
-	defer trxMu.RUnlock()
-	if conn, ok := mGoPostgresTransaction[connectionName]; ok {
-		return conn, nil
-	} else {
-		return nil, errors.New("connection not found")
-	}
+	return lookupTransaction(connectionName)
 }
 
-// GoTransaction is a function that returns the transaction for a connection.
-// It is used to get the transaction for a connection.
+// GoTransaction returns the default helper for "" or the named one, and nil
+// when the name is unknown.
+//
+// Deprecated: use Transaction, which returns an error instead of nil.
 func GoTransaction(connectionName string) GoPostgresTransactionInterface {
-	trxMu.RLock()
-	defer trxMu.RUnlock()
 	if len(connectionName) == 0 {
+		trxMu.RLock()
+		defer trxMu.RUnlock()
 		return GoPostgresTransaction
-	} else {
-		if con, ok := mGoPostgresTransaction[connectionName]; ok {
-			return con
-		}
+	}
+	if t, err := lookupTransaction(connectionName); err == nil {
+		return t
 	}
 	return nil
 }

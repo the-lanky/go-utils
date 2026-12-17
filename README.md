@@ -41,7 +41,7 @@ Change imports from `github.com/the-lanky/go-utils/...` to `github.com/the-lanky
 | [`fiber/gomiddleware`](#fiber-middleware-errors-and-responses) | Request ID and request/response logging |
 | [`fiber/goerror`](#fiber-middleware-errors-and-responses) | App error codes mapped to HTTP status, Fiber error handler |
 | [`fiber/goresponse`](#fiber-middleware-errors-and-responses) | `{message, data, meta}` JSON envelope with pagination |
-| [`db/gopostgres`](#gopostgres) | GORM Postgres with retries, named connections, transactions |
+| [`db/gopostgres`](#gopostgres) | GORM Postgres with retries, health check, context transactions, named connections |
 | [`goredis`](#goredis) | JSON cache helpers |
 | [`gorabbit`](#gorabbit) | Topic publish/consume with optional AES encryption |
 | [`goencrypt`](#goencrypt) | AES encrypt/decrypt of JSON values |
@@ -108,31 +108,60 @@ Errors respond as `{"message", "data", "code", "type"}`. The underlying error an
 ### gopostgres
 
 ```go
-pg := gopostgres.New(isProduction, gopostgres.GoPostgresConfiguration{
+pg, err := gopostgres.Open(ctx, isProduction, gopostgres.GoPostgresConfiguration{
     Host: "localhost", Port: "5432", User: "app", Password: "secret",
     Database: "orders", SSLMode: "disable",
+    ApplicationName: "orders-api", ConnectTimeout: 5 * time.Second,
     Retries: 5, RetryInterval: 3 * time.Second,
-    EnableQueryLogging: true,
 }, log)
+if err != nil {
+    return err
+}
 defer pg.Close()
 
-trx := gopostgres.NewGoPostgresTransaction(pg.Database())
-err := trx.WithTransaction(ctx, func(tx *gorm.DB) error {
-    return tx.Create(&order).Error // returning an error rolls back
+// readiness probe
+app.Get("/readyz", func(c fiber.Ctx) error { return pg.Ping(c.Context()) })
+```
+
+`Open` returns an error; `New(isProduction, config, log)` does the same but stops the program when it can't connect. `URL`, when set (a `postgres://` URL or a `key=value` string), is used instead of the individual fields. Field values are escaped, so passwords may contain any character. Retries wait `RetryInterval` between attempts and stop when `ctx` is cancelled. Pass GORM settings with `gopostgres.WithGormConfig(&gorm.Config{...})`.
+
+Defaults: 10 idle and 100 open connections, 1 h connection lifetime, no idle timeout, 2 s slow-query threshold, `sslmode=disable`. SQL logs go through the logrus logger (field `source=gorm`): every query when `EnableQueryLogging` is on, otherwise only slow queries and errors. "Record not found" is not logged.
+
+#### Transactions
+
+Keep the transaction in `context`, so repositories take only `ctx` and work the same inside and outside a transaction:
+
+```go
+tr := gopostgres.NewGoPostgresTransaction(pg.Database())
+
+type OrderRepo struct{ db *gorm.DB }
+
+func (r *OrderRepo) Create(ctx context.Context, o *Order) error {
+    return gopostgres.Conn(ctx, r.db).Create(o).Error // joins the ctx transaction if any
+}
+
+err := tr.Run(ctx, func(ctx context.Context) error {
+    if err := orders.Create(ctx, &order); err != nil {
+        return err // rolls back
+    }
+    return stock.Reserve(ctx, order.Items) // same transaction
 })
 ```
 
-For several databases, register them by name:
+A `Run` (or `WithTransaction`) called with a ctx that already carries a transaction on the same database runs in a savepoint: its error rolls back only its own work. A panic rolls back and is re-raised. Pass `&sql.TxOptions{Isolation: sql.LevelSerializable}` or `ReadOnly: true` as the last argument to set isolation or read-only (outer transaction only).
+
+`WithTransaction(ctx, func(tx *gorm.DB) error {...})` is still there if you prefer passing `tx` explicitly.
+
+#### Several databases
 
 ```go
-gopostgres.SetupPostgreConnection("reporting", reportingDB)
-gopostgres.SetupPostgreTransaction(map[string]*gorm.DB{"reporting": reportingDB})
+gopostgres.Register("reporting", reportingPG.Database())
 
-db, err := gopostgres.GetPostgreConnection("reporting")
-err = gopostgres.GoTransaction("reporting").WithTransaction(ctx, fn)
+db, err := gopostgres.Connection("reporting")   // errors.Is(err, gopostgres.ErrConnectionNotFound)
+tr, err := gopostgres.Transaction("reporting")
 ```
 
-`GoTransaction("")` returns the helper from the latest `NewGoPostgresTransaction` call. `URL`, when set, is used instead of the individual fields. Defaults: 10 idle and 100 open connections, 1 h lifetime, 2 s slow-query threshold. Query logging is at Info level in development and Warn level (slow queries and errors) in production.
+Transactions in ctx are kept per database, so `Conn(ctx, reportingDB)` never returns the orders database's transaction. The older `SetupPostgreConnection`, `SetupPostgreTransaction`, `GetPostgre*` and `GoTransaction` still work but are deprecated.
 
 ### goredis
 
