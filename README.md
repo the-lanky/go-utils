@@ -47,10 +47,42 @@ Change imports from `github.com/the-lanky/go-utils/...` to `github.com/the-lanky
 - Constructors connect straight away and stop the program (`log.Fatal`) if the connection or configuration is invalid, so call them at startup.
 - Config structs carry `mapstructure` tags, so they load directly from Viper.
 
+## Quick start
+
+`goconfig` and `goapp` remove the setup every service repeats. Each package stands alone, so use only the ones you want.
+
+```go
+type Config struct {
+    App   goapp.Config                       `mapstructure:"app"`
+    DB    gopostgres.GoPostgresConfiguration `mapstructure:"db"`
+    Redis goredis.GoRedisConfig              `mapstructure:"redis"`
+}
+
+func main() {
+    cfg := goconfig.MustLoad[Config]() // config.yaml, .env, then env vars (APP_PORT, DB_HOST, ...)
+    prod := cfg.App.Env == "production"
+    log := gologger.New(gologger.SetServiceName(cfg.App.Name), gologger.SetIsProduction(prod))
+
+    pg := gopostgres.New(prod, cfg.DB, log)
+    rdb := goredis.New(cfg.Redis, log, false)
+
+    app := goapp.New(cfg.App, log) // recover, request ID, HTTP logs, /healthz, /readyz
+    app.Register("postgres", pg)   // pinged by /readyz, closed on shutdown
+    app.Register("redis", rdb)
+    app.Fiber().Get("/orders", listOrders)
+
+    if err := app.Run(); err != nil { // blocks until SIGTERM, then shuts down gracefully
+        os.Exit(1)
+    }
+}
+```
+
 ## Packages
 
 | Package | Purpose |
 |---|---|
+| [`goconfig`](#goconfig) | Load config from defaults, YAML, `.env` and env vars into a struct |
+| [`goapp`](#goapp) | Fiber app with default middleware, health checks, workers and graceful shutdown |
 | [`gologger`](#gologger) | zap logger: colour console plus rotating JSON files |
 | [`fiber/gomiddleware`](#fiber-middleware-errors-and-responses) | Request ID, request/response logging, Redis rate limiting |
 | [`fiber/goerror`](#fiber-middleware-errors-and-responses) | App error codes mapped to HTTP status, Fiber error handler |
@@ -62,6 +94,85 @@ Change imports from `github.com/the-lanky/go-utils/...` to `github.com/the-lanky
 | [`gominio`](#gominio) | MinIO upload and download |
 | [`aws/gos3`](#gos3) | S3 upload |
 | [`gomail`](#gomail) | SMTP with HTML templates |
+
+### goconfig
+
+```go
+cfg, err := goconfig.Load[Config](
+    goconfig.WithEnvPrefix("ORDERS"), // ORDERS_DB_HOST instead of DB_HOST
+)
+```
+
+Values come from, lowest priority first:
+1. `default:"..."` tags
+2. `config.yaml` (`WithFile(path)` reads another file in any format Viper reads)
+3. `.env` (`WithDotEnv(path)`)
+4. environment variables
+
+The default files are optional. A file named with `WithFile` or `WithDotEnv` must exist, and `""` turns that file off.
+
+Keys come from the `mapstructure` tags. A key's environment variable is its path in upper snake case: `db.sslMode` is `DB_SSL_MODE` and `redis.master_name` is `REDIS_MASTER_NAME`. `env:"NAME"` gives one field its own variable name. Strings convert to durations (`"5s"`), comma-separated slices and the basic types.
+
+```go
+type DB struct {
+    Host    string        `mapstructure:"host" required:"true"`
+    Port    int           `mapstructure:"port" default:"5432"`
+    Timeout time.Duration `mapstructure:"timeout" default:"5s"`
+}
+```
+
+Fields tagged `required:"true"` that end up empty make `Load` return a `*goconfig.MissingError` listing every one, with their variable names. `MustLoad` stops the program instead. `WithViper(v)` loads through your own Viper instance, and `WithDecodeHook` adds conversions for your own types.
+
+### goapp
+
+```go
+app := goapp.New(cfg.App, log)
+app.Register("postgres", pg)
+app.Background("emails", func(ctx context.Context) error {
+    return rdb.Consume(ctx, emailConsumer, handleEmail) // ctx is cancelled at shutdown
+})
+app.OnStart(func(ctx context.Context) error { return warmCache(ctx) })
+app.OnShutdown(func(ctx context.Context) error { return flushMetrics(ctx) })
+app.Fiber().Get("/orders", listOrders) // the plain *fiber.App
+err := app.Run()
+```
+
+`New` builds a Fiber app. It uses `goerror.NewErrorHandler` as the error handler and adds this middleware, outermost first:
+1. panic recovery (logged with the stack, answered as a 500)
+2. `GET /healthz`, which always answers 200
+3. `GET /readyz`, which pings every registered resource in parallel within `ReadyTimeout` and answers 503 listing the failing ones. Error details go to the log, not the response.
+4. `RequestID`
+5. `HttpLogger`
+
+Health probes sit before the logger, so they aren't logged.
+
+`Config` fields (all optional): `Name`, `Env`, `Host`, `Port` (8080), `ShutdownTimeout` (15s), `ShutdownDelay` (0) and `ReadyTimeout` (2s). It carries `mapstructure` and `default` tags for goconfig, but goapp doesn't need goconfig.
+
+**Resources.** `Register(name, r)` accepts anything with `Ping(ctx) error` and/or a `Close` method of the form `Close()`, `Close() error` or `Close(ctx) error`. That covers the gopostgres and goredis clients as they are. For other shapes, use `RegisterFunc(name, ping, close)`.
+
+**Graceful shutdown.** `Run` stops on SIGINT or SIGTERM, on `Shutdown(ctx)`, or when a `Background` worker fails or panics. It then:
+1. makes `/readyz` answer 503 and keeps serving for `ShutdownDelay`, so the load balancer stops sending traffic
+2. stops accepting connections, closes those waiting for a request and lets in-flight requests finish
+3. cancels the workers' ctx and waits for them
+4. runs `OnShutdown` hooks, last registered first
+5. closes resources in reverse registration order
+6. syncs the logger
+
+Steps 2 to 5 share `ShutdownTimeout`. A step that overruns, even one whose `Close` ignores ctx, is logged and reported, and the rest still run. `Run` returns nil after a clean shutdown and an error otherwise, so `main` can exit non-zero. An `OnStart` error (a failed migration, say) stops startup, and registered resources are still closed. `RunContext(ctx)` is `Run` without signal handling.
+
+**Changing the defaults.**
+
+| Option | Effect |
+|---|---|
+| `WithFiberConfig(fiber.Config{...})` | start from your Fiber config; goapp only fills `AppName` and `ErrorHandler` when empty |
+| `WithErrorHandler(h)` | your own error handler |
+| `WithoutDefaultMiddleware()`, `WithoutRecover()`, `WithoutRequestID()`, `WithoutHTTPLogger()` | turn default middleware off |
+| `WithMiddleware(handlers...)` | add middleware after the defaults |
+| `WithCORS(cors.Config{...})` | add Fiber's CORS middleware |
+| `WithHTTPLogOptions(gologger.RedactHeaders(...))` | redaction for HTTP and error logs |
+| `WithHealthPaths("/live", "/ready")` | rename the probes; `""` turns one off |
+| `WithSignals(...)` | signals that start shutdown |
+| `WithListener(ln)` | serve on your own `net.Listener` |
 
 ### gologger
 
