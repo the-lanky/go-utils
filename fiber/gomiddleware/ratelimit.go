@@ -6,10 +6,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/the-lanky/go-utils/v2/goredis"
+	"github.com/the-lanky/go-utils/v3/gologger"
+	"github.com/the-lanky/go-utils/v3/goredis"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 )
 
 // RateLimiter is the part of goredis.GoRedis the middleware needs.
@@ -30,7 +31,7 @@ type RateLimitConfig struct {
 	// FailClosed rejects requests with 503 when Redis errors. By default
 	// requests are let through and the error is logged.
 	FailClosed bool
-	Log        *logrus.Logger
+	Log        *zap.Logger
 }
 
 // RateLimit allows cfg.Limit requests per key in any cfg.Window. It sets
@@ -52,8 +53,9 @@ func RateLimit(limiter RateLimiter, cfg RateLimitConfig) fiber.Handler {
 		cfg.KeyFunc = func(c fiber.Ctx) string { return c.IP() }
 	}
 	if cfg.Log == nil {
-		cfg.Log = logrus.StandardLogger()
+		cfg.Log = gologger.NewLogger(gologger.SetServiceName("RateLimit"))
 	}
+	log := cfg.Log.Named("RateLimit").With(zap.String("limiter", cfg.Name))
 
 	return func(c fiber.Ctx) error {
 		if cfg.Skip != nil && cfg.Skip(c) {
@@ -61,7 +63,7 @@ func RateLimit(limiter RateLimiter, cfg RateLimitConfig) fiber.Handler {
 		}
 		res, err := limiter.Allow(c.Context(), "ratelimit:"+cfg.Name+":"+cfg.KeyFunc(c), cfg.Limit, cfg.Window)
 		if err != nil {
-			cfg.Log.Errorf("[RateLimit] %s: %v", cfg.Name, err)
+			gologger.FromContext(c.Context(), log).Error("rate limiter failed", zap.Error(err))
 			if cfg.FailClosed {
 				return fiber.ErrServiceUnavailable
 			}

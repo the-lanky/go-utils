@@ -2,189 +2,163 @@ package gologger
 
 import (
 	"fmt"
-	"io"
 	"os"
-	"sync"
-	"time"
 
 	"github.com/mattn/go-colorable"
-	"github.com/sirupsen/logrus"
-	"gopkg.in/natefinch/lumberjack.v2"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 const (
-	logsRootDir  = "logs"
-	logsFileName = "app"
+	defaultLogDir = "logs"
+	logsFileName  = "app"
+	timeLayout    = "2006-01-02 15:04:05"
 )
 
 // Logger is the global logger set by New.
 // Packages in this module never replace it: when they are given a nil
 // logger they build their own with NewLogger.
-var Logger *logrus.Logger
+var Logger *zap.Logger
 
-var (
-	logFilesMu sync.Mutex
-	logFiles   = make(map[string]*lumberjack.Logger)
-)
-
-// sharedLogFile returns one lumberjack writer per file name, so several
-// loggers writing to the same file do not rotate it independently.
-func sharedLogFile(filename string) *lumberjack.Logger {
-	logFilesMu.Lock()
-	defer logFilesMu.Unlock()
-	if lf, ok := logFiles[filename]; ok {
-		return lf
-	}
-	lf := &lumberjack.Logger{
-		Filename:   filename,
-		MaxSize:    10,
-		MaxBackups: 3,
-		MaxAge:     28,
-		Compress:   true,
-	}
-	logFiles[filename] = lf
-	return lf
+// stdout is where console output goes. Tests replace it.
+var stdout = func() zapcore.WriteSyncer {
+	return zapcore.Lock(zapcore.AddSync(colorable.NewColorableStdout()))
 }
 
 // config represents the configuration for the logger.
 type config struct {
 	isProduction bool
 	serviceName  string
-	prettyPrint  bool
 	fields       map[string]any
+	fileOutput   bool
+	logDir       string
 }
 
-// Option is a function that configures the logger.
-// It takes a pointer to a config and returns a function that takes a pointer to a config.
-// This is used to chain the options together.
+// Option configures the logger built by New or NewLogger.
 type Option func(*config)
 
-// SetIsProduction sets the logger to production mode.
-// It takes a boolean and returns an Option.
-// This is used to set the logger to production mode.
+// SetIsProduction sets production mode: Info level instead of Debug, and
+// JSON instead of coloured text on stdout.
 func SetIsProduction(isProduction bool) Option {
 	return func(c *config) {
 		c.isProduction = isProduction
 	}
 }
 
-// SetServiceName sets the service name for the logger.
-// It takes a string and returns an Option.
-// This is used to set the service name for the logger.
+// SetServiceName sets the serviceName field.
 func SetServiceName(serviceName string) Option {
 	return func(c *config) {
 		c.serviceName = serviceName
 	}
 }
 
-// SetPrettyPrint sets the pretty print for the logger.
-// It takes a boolean and returns an Option.
-// This is used to set the pretty print for the logger.
-func SetPrettyPrint(prettyPrint bool) Option {
-	return func(c *config) {
-		c.prettyPrint = prettyPrint
-	}
-}
-
-// SetFields sets the fields for the logger.
-// It takes a map of strings and any and returns an Option.
-// This is used to set the fields for the logger.
+// SetFields sets extra fields written with every entry.
 func SetFields(fields map[string]any) Option {
 	return func(c *config) {
 		c.fields = fields
 	}
 }
 
-// LogFileHook is a hook that logs to a file.
-// It implements the logrus.Hook interface.
-// It is used to log to a file.
-type LogFileHook struct {
-	fields    map[string]any
-	Writer    io.Writer
-	Formatter logrus.Formatter
+// SetFileOutput turns the log file on or off. It is on by default; turn it
+// off in containers that collect stdout.
+func SetFileOutput(on bool) Option {
+	return func(c *config) {
+		c.fileOutput = on
+	}
 }
 
-// Levels returns all the logrus levels.
-// It implements the logrus.Hook interface.
-// It is used to return all the logrus levels.
-func (h *LogFileHook) Levels() []logrus.Level {
-	return logrus.AllLevels
-}
-
-// Fire logs the entry to the file.
-// It implements the logrus.Hook interface.
-// It is used to log the entry to the file.
-// It returns nil if the logging is successful.
-func (h *LogFileHook) Fire(entry *logrus.Entry) error {
-	for k, v := range h.fields {
-		entry.Data[k] = v
+// SetLogDir sets the directory for log files. Default: "logs", relative to
+// the working directory.
+func SetLogDir(dir string) Option {
+	return func(c *config) {
+		c.logDir = dir
 	}
-	logBytes, err := h.Formatter.Format(entry)
-	if err != nil {
-		return err
-	}
-	_, err = h.Writer.Write(logBytes)
-	if err != nil {
-		return err
-	}
-	return nil
 }
 
 // New builds a logger, stores it in the global Logger and returns it.
-func New(opts ...Option) *logrus.Logger {
+func New(opts ...Option) *zap.Logger {
 	Logger = NewLogger(opts...)
 	return Logger
 }
 
 // NewLogger builds and returns a logger without touching the global Logger.
-func NewLogger(opts ...Option) *logrus.Logger {
+//
+// Development: coloured text on stdout. Production: JSON on stdout.
+// With file output on (the default), JSON lines also go to
+// <dir>/app-YYYY-MM-DD.log, a new file each day.
+// The serviceName, isProduction and SetFields fields go to every JSON
+// output; the coloured console leaves them out. Call Sync before exit.
+func NewLogger(opts ...Option) *zap.Logger {
 	cnf := &config{
-		isProduction: false,
-		serviceName:  "app",
-		fields:       make(map[string]any),
+		serviceName: "app",
+		fields:      make(map[string]any),
+		fileOutput:  true,
+		logDir:      defaultLogDir,
 	}
 	for _, opt := range opts {
 		opt(cnf)
 	}
 
-	var level logrus.Level
+	level := zap.NewAtomicLevelAt(zapcore.DebugLevel)
 	if cnf.isProduction {
-		level = logrus.InfoLevel
-	} else {
-		level = logrus.DebugLevel
+		level.SetLevel(zapcore.InfoLevel)
 	}
 
-	log := logrus.New()
-	log.SetLevel(level)
-
-	if _, err := os.Stat(logsRootDir); os.IsNotExist(err) {
-		_ = os.Mkdir(logsRootDir, 0755)
+	serviceFields := make([]zap.Field, 0, len(cnf.fields)+2)
+	for k, v := range cnf.fields {
+		serviceFields = append(serviceFields, zap.Any(k, v))
 	}
-
-	// Setup log file
-	date := time.Now().Format("2006-01-02")
-	logFile := sharedLogFile(fmt.Sprintf("%s/%s-%s.log", logsRootDir, logsFileName, date))
-
 	if len(cnf.serviceName) > 0 {
-		cnf.fields["serviceName"] = cnf.serviceName
+		serviceFields = append(serviceFields, zap.String("serviceName", cnf.serviceName))
 	}
-	cnf.fields["isProduction"] = cnf.isProduction
+	serviceFields = append(serviceFields, zap.Bool("isProduction", cnf.isProduction))
 
-	logFileFormatter := &logrus.JSONFormatter{
-		TimestampFormat: "2006-01-02 15:04:05",
-		PrettyPrint:     cnf.prettyPrint,
-		FieldMap: logrus.FieldMap{
-			logrus.FieldKeyLevel: "@level",
-			logrus.FieldKeyMsg:   "@message",
-			logrus.FieldKeyTime:  "@time",
-		},
+	var console zapcore.Core
+	if cnf.isProduction {
+		console = zapcore.NewCore(zapcore.NewJSONEncoder(jsonEncoderConfig()), stdout(), level).With(serviceFields)
+	} else {
+		console = zapcore.NewCore(zapcore.NewConsoleEncoder(consoleEncoderConfig()), stdout(), level)
 	}
-	log.AddHook(&LogFileHook{
-		Writer:    logFile,
-		fields:    cnf.fields,
-		Formatter: logFileFormatter,
-	})
-	log.SetOutput(colorable.NewColorableStdout())
 
-	return log
+	cores := []zapcore.Core{console}
+	if cnf.fileOutput {
+		if err := os.MkdirAll(cnf.logDir, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "gologger: no log file, cannot create %s: %v\n", cnf.logDir, err)
+		} else {
+			cores = append(cores, zapcore.NewCore(
+				zapcore.NewJSONEncoder(jsonEncoderConfig()),
+				sharedLogFile(cnf.logDir),
+				level,
+			).With(serviceFields))
+		}
+	}
+
+	return zap.New(
+		zapcore.NewTee(cores...),
+		zap.AddCaller(),
+		zap.AddStacktrace(zapcore.ErrorLevel),
+	)
+}
+
+func jsonEncoderConfig() zapcore.EncoderConfig {
+	return zapcore.EncoderConfig{
+		TimeKey:        "@time",
+		LevelKey:       "@level",
+		MessageKey:     "@message",
+		NameKey:        "component",
+		CallerKey:      "caller",
+		StacktraceKey:  "stacktrace",
+		LineEnding:     zapcore.DefaultLineEnding,
+		EncodeLevel:    zapcore.LowercaseLevelEncoder,
+		EncodeTime:     zapcore.TimeEncoderOfLayout(timeLayout),
+		EncodeDuration: zapcore.StringDurationEncoder,
+		EncodeCaller:   zapcore.ShortCallerEncoder,
+		EncodeName:     zapcore.FullNameEncoder,
+	}
+}
+
+func consoleEncoderConfig() zapcore.EncoderConfig {
+	c := jsonEncoderConfig()
+	c.EncodeLevel = zapcore.CapitalColorLevelEncoder
+	return c
 }

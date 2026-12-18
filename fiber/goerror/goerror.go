@@ -3,21 +3,22 @@ package goerror
 import (
 	"errors"
 
-	"github.com/the-lanky/go-utils/v2/gologger"
+	"github.com/the-lanky/go-utils/v3/gologger"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 )
 
-// NewErrorHandler is a function that handles the error.
-// It takes a fiber.Ctx and an error and returns an error.
-// This is used to handle the error.
-func NewErrorHandler(log *logrus.Logger) func(c fiber.Ctx, err error) error {
+// NewErrorHandler returns a Fiber error handler that maps err to a JSON
+// error response and logs it. opts control HTTP log redaction (see
+// gologger.HTTPOption).
+func NewErrorHandler(log *zap.Logger, opts ...gologger.HTTPOption) func(c fiber.Ctx, err error) error {
 	if log == nil {
 		log = gologger.NewLogger(
 			gologger.SetServiceName("GoError"),
 		)
 	}
+	log = log.Named("GoError")
 	fn := func(c fiber.Ctx, err error) error {
 		var (
 			httpErr GoFiberErrorHttp
@@ -43,6 +44,7 @@ func NewErrorHandler(log *logrus.Logger) func(c fiber.Ctx, err error) error {
 			httpErr,
 			httpErr.ErrorMessage,
 			httpErr.ErrorStack,
+			opts...,
 		)
 
 		return c.JSON(httpErr)

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"go.uber.org/zap"
 )
 
 // notFoundMarker is stored for a cached miss. JSON never starts with a NUL byte.
@@ -41,10 +43,10 @@ func (r *rds) GetOrLoad(ctx context.Context, key string, ttl time.Duration, dest
 	data, err := r.rdb.Get(ctx, full).Bytes()
 	switch {
 	case err == nil:
-		r.debugf("cache hit %s", full)
+		r.debugOp(ctx, "cache hit", zap.String("key", full))
 		return decode(key, data, dest)
 	case !errors.Is(err, redis.Nil):
-		r.log.Warnf("[GoRedis] cache read %s: %v; loading from source", full, err)
+		r.logger(ctx).Warn("cache read failed, loading from source", zap.String("key", full), zap.Error(err))
 	}
 
 	ch := r.flight.DoChan(full, func() (any, error) {
@@ -53,7 +55,7 @@ func (r *rds) GetOrLoad(ctx context.Context, key string, ttl time.Duration, dest
 		if b, err := r.rdb.Get(lctx, full).Bytes(); err == nil {
 			return b, nil
 		}
-		r.debugf("cache miss %s", full)
+		r.debugOp(ctx, "cache miss", zap.String("key", full))
 		v, err := load(lctx)
 		if errors.Is(err, ErrNotFound) {
 			if r.conf.NotFoundTTL > 0 {
@@ -85,7 +87,7 @@ func (r *rds) GetOrLoad(ctx context.Context, key string, ttl time.Duration, dest
 
 func (r *rds) store(ctx context.Context, key string, b []byte, ttl time.Duration) {
 	if err := r.rdb.Set(ctx, key, b, ttl).Err(); err != nil {
-		r.log.Warnf("[GoRedis] cache write %s: %v", key, err)
+		r.logger(ctx).Warn("cache write failed", zap.String("key", key), zap.Error(err))
 	}
 }
 

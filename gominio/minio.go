@@ -11,12 +11,12 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/the-lanky/go-utils/v2/gologger"
+	"github.com/the-lanky/go-utils/v3/gologger"
 
 	"github.com/google/uuid"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 )
 
 // GoMinioConfig is a struct that represents the configuration for the GoMinio client.
@@ -32,7 +32,7 @@ type GoMinioConfig struct {
 // gminio is a struct that represents the GoMinio client.
 type gminio struct {
 	client *minio.Client
-	log    *logrus.Logger
+	log    *zap.Logger
 	conf   GoMinioConfig
 }
 
@@ -40,20 +40,21 @@ type gminio struct {
 var GoMinioClient *gminio
 
 // InitGoMinio is a function that initializes the GoMinio client.
-func InitGoMinio(config GoMinioConfig, log *logrus.Logger) {
+func InitGoMinio(config GoMinioConfig, log *zap.Logger) {
 	if log == nil {
 		log = gologger.NewLogger(
 			gologger.SetServiceName("GoMinio"),
 		)
 	}
+	log = log.Named("GoMinio")
 	c, er := minio.New(config.Endpoint, &minio.Options{
 		Creds:  credentials.NewStaticV4(config.AccessKey, config.SecretKey, ""),
 		Secure: config.UseSSL,
 	})
 	if er != nil {
-		log.Fatalf("[GoMinio] Error initializing Minio client: %+v", er)
+		log.Fatal("initialize minio client failed", zap.Error(er))
 	}
-	log.Infof("[GoMinio] Minio client initialized successfully...")
+	log.Info("minio client initialized")
 	GoMinioClient = &gminio{
 		client: c,
 		log:    log,
@@ -89,11 +90,11 @@ func (g *gminio) UploadFile(
 	bucket := g.conf.ProjectName
 	exists, err := g.checkBucket(ctx, bucket)
 	if err != nil {
-		g.log.Errorf("[GoMinio] Error checking bucket: %+v", err)
+		gologger.FromContext(ctx, g.log).Error("check bucket failed", zap.String("bucket", bucket), zap.Error(err))
 		return nil, err
 	}
 	if !exists {
-		g.log.Errorf("[GoMinio] Bucket not found: %+v", bucket)
+		gologger.FromContext(ctx, g.log).Error("bucket not found", zap.String("bucket", bucket))
 		return nil, errors.New("bucket not found")
 	}
 	dest := fmt.Sprintf("%s/%s", location, key)
@@ -108,10 +109,10 @@ func (g *gminio) UploadFile(
 		},
 	)
 	if err != nil {
-		g.log.Errorf("[GoMinio] Error uploading file: %+v", err)
+		gologger.FromContext(ctx, g.log).Error("upload file failed", zap.String("bucket", bucket), zap.String("object", dest), zap.Error(err))
 		return nil, err
 	}
-	g.log.Infof("[GoMinio] File uploaded successfully: %+v", info)
+	gologger.FromContext(ctx, g.log).Info("file uploaded", zap.String("bucket", info.Bucket), zap.String("object", info.Key), zap.Int64("size", info.Size), zap.String("etag", info.ETag))
 	info.Location = fmt.Sprintf("/%s/%s", g.conf.ProjectName, dest)
 	return &UploadFileResponse{
 		Key:      info.Key,
@@ -133,7 +134,7 @@ func (g *gminio) GetFile(
 	dest := fmt.Sprintf("%s/%s", location, key)
 	obj, err := g.client.GetObject(ctx, bucket, dest, minio.GetObjectOptions{})
 	if err != nil {
-		g.log.Errorf("[GoMinio] Error getting file: %+v", err)
+		gologger.FromContext(ctx, g.log).Error("get file failed", zap.String("bucket", bucket), zap.String("object", dest), zap.Error(err))
 		return nil, err
 	}
 	defer obj.Close()
@@ -141,7 +142,7 @@ func (g *gminio) GetFile(
 	var buff bytes.Buffer
 	_, err = buff.ReadFrom(obj)
 	if err != nil {
-		g.log.Errorf("[GoMinio] Error reading file: %+v", err)
+		gologger.FromContext(ctx, g.log).Error("read file failed", zap.Error(err))
 		return nil, err
 	}
 
@@ -175,7 +176,7 @@ func (g *gminio) ExtractFileInfo(f *os.File) (*ExtractedFileInfo, error) {
 	}
 	file, err := f.Stat()
 	if err != nil {
-		g.log.Errorf("[GoMinio] Error getting file info: %+v", err)
+		g.log.Error("get file info failed", zap.Error(err))
 		return nil, err
 	}
 	size := file.Size()
@@ -183,7 +184,7 @@ func (g *gminio) ExtractFileInfo(f *os.File) (*ExtractedFileInfo, error) {
 	// Read the whole file from the start, whatever the current offset is.
 	_, err = io.ReadFull(io.NewSectionReader(f, 0, size), buffer)
 	if err != nil {
-		g.log.Errorf("[GoMinio] Error reading file: %+v", err)
+		g.log.Error("read file failed", zap.Error(err))
 		return nil, err
 	}
 	fn := f.Name()
@@ -208,13 +209,13 @@ func (g *gminio) MExtractFileInfo(f *multipart.FileHeader) (*ExtractedFileInfo, 
 	buffer := make([]byte, fs)
 	file, err := f.Open()
 	if err != nil {
-		g.log.Errorf("[GoMinio] Error opening file: %+v", err)
+		g.log.Error("open file failed", zap.String("file", fn), zap.Error(err))
 		return nil, err
 	}
 	defer file.Close()
 	_, err = io.ReadFull(file, buffer)
 	if err != nil {
-		g.log.Errorf("[GoMinio] Error reading file: %+v", err)
+		g.log.Error("read file failed", zap.Error(err))
 		return nil, err
 	}
 	return &ExtractedFileInfo{
@@ -234,7 +235,7 @@ func (g *gminio) checkBucket(
 ) (bool, error) {
 	exists, err := g.client.BucketExists(ctx, bucketName)
 	if err != nil {
-		g.log.Errorf("[GoMinio] Error checking bucket: %+v", err)
+		gologger.FromContext(ctx, g.log).Error("check bucket failed", zap.String("bucket", bucketName), zap.Error(err))
 		return false, err
 	}
 	return exists, nil

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"go.uber.org/zap"
 )
 
 // Message is a Pub/Sub message. Channel has KeyPrefix removed.
@@ -26,7 +28,7 @@ func (r *rds) Publish(ctx context.Context, channel string, value any) error {
 	if err != nil {
 		return fmt.Errorf("goredis: encode message for %s: %w", channel, err)
 	}
-	r.debugf("PUBLISH %s", r.Key(channel))
+	r.debugOp(ctx, "PUBLISH", zap.String("channel", r.Key(channel)))
 	return r.rdb.Publish(ctx, r.Key(channel), data).Err()
 }
 
@@ -52,7 +54,7 @@ func (r *rds) Subscribe(ctx context.Context, handler MessageHandler, channels ..
 		}
 		return fmt.Errorf("goredis: subscribe %v: %w", full, err)
 	}
-	r.log.Infof("[GoRedis] Subscribed to %s", strings.Join(full, ", "))
+	r.logger(ctx).Info("subscribed", zap.Strings("channels", full))
 
 	ch := sub.Channel()
 	for {
@@ -65,7 +67,7 @@ func (r *rds) Subscribe(ctx context.Context, handler MessageHandler, channels ..
 			}
 			msg := Message{Channel: strings.TrimPrefix(m.Channel, r.prefix), Payload: []byte(m.Payload)}
 			if err := safeCall(func() error { return handler(ctx, msg) }); err != nil {
-				r.log.Errorf("[GoRedis] handle message on %s: %v", m.Channel, err)
+				r.logger(ctx).Error("handle message failed", zap.String("channel", m.Channel), zap.Error(err))
 			}
 		}
 	}

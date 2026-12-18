@@ -3,22 +3,17 @@ package gopostgres
 import (
 	"context"
 	"errors"
-	"io"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-func discardLogger() *logrus.Logger {
-	l := logrus.New()
-	l.SetOutput(io.Discard)
-	return l
-}
+func discardLogger() *zap.Logger { return zap.NewNop() }
 
 func TestBuildDSNEscapesFields(t *testing.T) {
 	dsn, err := buildDSN(GoPostgresConfiguration{

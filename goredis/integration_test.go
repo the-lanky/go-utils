@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 )
 
 // Integration tests run against a real Redis 6.2+:
@@ -26,8 +25,7 @@ func openTest(t *testing.T, conf GoRedisConfig) GoRedis {
 	}
 	conf.URL = url
 	conf.KeyPrefix = fmt.Sprintf("test:%s:%d", t.Name(), time.Now().UnixNano())
-	log := logrus.New()
-	log.SetOutput(io.Discard)
+	log := zap.NewNop()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	r, err := Open(ctx, conf, log)

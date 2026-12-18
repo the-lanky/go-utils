@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"go.uber.org/zap"
 )
 
 // ErrInProgress means another call with the same idempotency key is still running.
@@ -59,7 +61,7 @@ func (r *rds) Idempotent(ctx context.Context, key string, ttl time.Duration, des
 	// Release with a fresh context: the caller's may be what just ended.
 	release := func() {
 		if derr := r.rdb.Del(context.WithoutCancel(ctx), full).Err(); derr != nil {
-			r.log.Warnf("[GoRedis] release idempotency key %s: %v", full, derr)
+			r.logger(ctx).Warn("release idempotency key failed", zap.String("key", full), zap.Error(derr))
 		}
 	}
 	done := false
@@ -81,7 +83,7 @@ func (r *rds) Idempotent(ctx context.Context, key string, ttl time.Duration, des
 		return false, fmt.Errorf("goredis: encode %s: %w", key, err)
 	}
 	if err := r.rdb.Set(context.WithoutCancel(ctx), full, data, ttl).Err(); err != nil {
-		r.log.Warnf("[GoRedis] store idempotent result %s: %v", full, err)
+		r.logger(ctx).Warn("store idempotent result failed", zap.String("key", full), zap.Error(err))
 	}
 	if dest != nil {
 		if err := json.Unmarshal(data, dest); err != nil {
