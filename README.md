@@ -86,6 +86,7 @@ func main() {
 | [`gologger`](#gologger) | zap logger: colour console plus rotating JSON files |
 | [`fiber/gomiddleware`](#fiber-middleware-errors-and-responses) | Request ID, request/response logging, Redis rate limiting |
 | [`fiber/goerror`](#fiber-middleware-errors-and-responses) | App error codes mapped to HTTP status, Fiber error handler |
+| [`fiber/gorequest`](#gorequest) | Request binding, Ozzo validation, pagination and sort parsing |
 | [`fiber/goresponse`](#fiber-middleware-errors-and-responses) | `{message, data, meta}` JSON envelope with pagination |
 | [`db/gopostgres`](#gopostgres) | GORM Postgres with retries, health check, context transactions, named connections |
 | [`goredis`](#goredis) | Cache, cache-aside, locks, rate limiting, idempotency, Pub/Sub, Streams |
@@ -268,6 +269,86 @@ Errors respond as `{"message", "data", "code", "type"}`. The underlying error an
 - a `GoFiberErrorCommon`: the status registered for its code
 - one of Fiber's own errors (`*fiber.Error`, such as 404 for an unknown route or `fiber.ErrUnauthorized`): Fiber's status and message, with code `0`
 - anything else: `UNKNOWN_ERROR` with status 500
+
+### gorequest
+
+`Bind[T]` uses Fiber’s body, query, and route binders in that order. Use
+`json`, `query`, and `uri` tags for the corresponding sources. When multiple
+sources set the same field, the later source takes precedence. Ozzo validation
+runs after binding and prefers `ValidateWithContext` over `Validate` when the
+request type implements both.
+
+```go
+package main
+
+import (
+    validation "github.com/go-ozzo/ozzo-validation/v4"
+    "github.com/go-ozzo/ozzo-validation/v4/is"
+    "github.com/gofiber/fiber/v3"
+    "github.com/the-lanky/go-utils/v3/fiber/goerror"
+    "github.com/the-lanky/go-utils/v3/fiber/gorequest"
+    "github.com/the-lanky/go-utils/v3/fiber/goresponse"
+)
+
+type orderItem struct {
+    Quantity int `json:"qty"`
+}
+
+func (i orderItem) Validate() error {
+    return validation.ValidateStruct(&i,
+        validation.Field(&i.Quantity, validation.Min(1)),
+    )
+}
+
+type createOrder struct {
+    Email string      `json:"email"`
+    Items []orderItem `json:"items"`
+}
+
+func (in *createOrder) Validate() error {
+    return validation.ValidateStruct(in,
+        validation.Field(&in.Email, validation.Required, is.Email),
+        validation.Field(&in.Items, validation.Required, validation.Each()),
+    )
+}
+
+func newApp() *fiber.App {
+    app := fiber.New(fiber.Config{ErrorHandler: goerror.NewErrorHandler(nil)})
+    res := goresponse.NewGoResponseClient()
+
+    app.Post("/orders", func(c fiber.Ctx) error {
+        order, err := gorequest.Bind[createOrder](c)
+        if err != nil {
+            return err
+        }
+        return c.Status(fiber.StatusCreated).JSON(order)
+    })
+    app.Get("/orders", func(c fiber.Ctx) error {
+        page := gorequest.Page(c, gorequest.WithAllowedSort("createdAt", "name"))
+        // Pass page.Offset, page.PerPage and page.Sort to your list query.
+        orders, total := []createOrder{}, 0
+        return res.Jsonify(c, fiber.StatusOK, "OK", orders,
+            res.CreateMeta(page.Page, page.PerPage, total))
+    })
+    return app
+}
+```
+
+With `goerror.NewErrorHandler` or `goapp`, parse failures return HTTP 400
+(`goerror.BAD_REQUEST`) and validation failures return HTTP 422
+(`goerror.VALIDATION_ERROR`). Field errors use JSON names and mirror nested
+objects and arrays. For example, if only the second item has an invalid
+quantity, `data` contains `{"items":[null,{"qty":"must be no less than 1"}]}`.
+For a validator that returns a single request-wide error, `data` contains its
+message.
+
+`Page` defaults to page 1 with 10 rows and caps `perPage` at 100. Invalid or
+nonpositive values use the defaults. A sort such as `-createdAt,name` requests
+descending `createdAt` followed by ascending `name`.
+`WithAllowedSort` drops unlisted fields and an empty allowlist disables sorting.
+Use an allowlist before mapping sort fields to database columns.
+`WithDefaultPerPage` and `WithMaxPerPage` configure the page size and cap.
+`WithMaxPerPage(0)` disables the cap.
 
 ### gopostgres
 

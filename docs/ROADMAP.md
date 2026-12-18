@@ -9,7 +9,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | # | Item | Status |
 |---|---|---|
 | 1 | `goconfig` + `goapp` | **Done**: merged in PR #10 |
-| 2 | `fiber/gorequest` (validation + request helpers) | **Next**: one open question, see below |
+| 2 | `fiber/gorequest` (validation + request helpers) | **Implemented** |
 | 3 | `db/gorepo` + `db/gomigrate` | Planned (needs 2) |
 | 4 | `fiber/goauth` + `gohttp` | Planned |
 | 5 | Bring gorabbit, gominio, gos3, gomail into line | Planned (needs 1) |
@@ -26,13 +26,13 @@ Done. See the README sections. In short:
 - Graceful shutdown runs in this order: readiness turns 503, then an optional delay, then HTTP drains, then workers stop, then hooks run, then resources close in reverse. Everything after the delay shares one timeout.
 - Connections that never sent a request are closed on shutdown, because fasthttp would otherwise wait on them.
 
-## 2. `fiber/gorequest` (next)
+## 2. `fiber/gorequest` (implemented)
 
 - Dependency: `github.com/go-ozzo/ozzo-validation/v4` plus its `is` rules. **Decided:** ozzo-validation, not go-playground/validator.
 - `gorequest.Bind[T any](c fiber.Ctx) (T, error)` binds the body, then query, then params (Fiber v3 `c.Bind()`). If `T` implements `validation.ValidatableWithContext` or `validation.Validatable`, it is validated with `c.Context()`.
 - A failed check returns the new `goerror.VALIDATION_ERROR`, answered as **422**, with the field errors in `data`. Field keys use JSON tag names. A bind or parse error returns `goerror.BAD_REQUEST`, answered as 400. Both codes go in the default dictionary in `fiber/goerror/error_dictionaries.go`.
 - `gorequest.Page(c) PageQuery{Page, PerPage, Offset, Sort []SortField}` parses `page` and `perPage` (default 10, max 100) and `sort=-createdAt,name`. `WithAllowedSort(...)` limits which fields can be sorted on. A `PageQuery` feeds straight into `goresponse.CreateMeta`.
-- **Open question:** should the 422 `data` be a **flat map** (`{"email": "...", "items.0.qty": "..."}`) or **nested objects** that mirror the body? The recommendation is flat, because it's easier to map onto form fields. Confirm with the maintainer before building.
+- **Decided:** HTTP 422 `data` uses nested objects and arrays that mirror the request body (`{"email":"...","items":[{"qty":"..."}]}`). Valid array elements use `null` placeholders to preserve indices.
 - Tests: Fiber `app.Test` cases for an invalid body (422 with field errors), malformed JSON (400), and page defaults, the cap and the sort allowlist.
 
 ## 3. `db/gorepo` + `db/gomigrate`
