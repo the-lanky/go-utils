@@ -1,62 +1,182 @@
+// Package goredis wraps go-redis with a JSON cache, cache-aside loading,
+// distributed locks, rate limiting, idempotency keys, Pub/Sub and Streams
+// consumer groups. Every helper works on keys under the configured KeyPrefix;
+// Client gives the raw go-redis client for anything else.
+//
+// Requires Redis 6.2 or newer.
 package goredis
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/the-lanky/go-utils/v2/gologger"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/sirupsen/logrus"
+	"golang.org/x/sync/singleflight"
 )
 
-// GoRedisConfig is a struct that represents the configuration for the GoRedis.
-// It is used to represent the configuration for the GoRedis.
+// ErrNotFound is returned when a key does not exist (or holds a cached "not found").
+// errors.Is(err, redis.Nil) is also true for it, so code written against
+// earlier versions, which returned redis.Nil, keeps working.
+var ErrNotFound error = notFoundError{}
+
+type notFoundError struct{}
+
+func (notFoundError) Error() string        { return "goredis: not found" }
+func (notFoundError) Is(target error) bool { return target == redis.Nil }
+
+// GoRedisConfig configures the connection. Zero values use go-redis defaults.
+//
+// Set URL (redis:// or rediss://) or the individual fields; URL wins for the
+// fields it carries. Give several Addrs for a Cluster, or MasterName for Sentinel.
 type GoRedisConfig struct {
-	Addr     string `mapstructure:"address"`
-	Password string `mapstructure:"password"`
-	Database int    `mapstructure:"database"`
+	URL        string   `mapstructure:"url"`
+	Addr       string   `mapstructure:"address"`
+	Addrs      []string `mapstructure:"addresses"`
+	MasterName string   `mapstructure:"master_name"`
+	Username   string   `mapstructure:"username"`
+	Password   string   `mapstructure:"password"`
+	Database   int      `mapstructure:"database"`
+	TLS        bool     `mapstructure:"tls"`
+	ClientName string   `mapstructure:"client_name"`
+
+	PoolSize     int           `mapstructure:"pool_size"`
+	MinIdleConns int           `mapstructure:"min_idle_conns"`
+	MaxRetries   int           `mapstructure:"max_retries"`
+	DialTimeout  time.Duration `mapstructure:"dial_timeout"`
+	ReadTimeout  time.Duration `mapstructure:"read_timeout"`
+	WriteTimeout time.Duration `mapstructure:"write_timeout"`
+	PoolTimeout  time.Duration `mapstructure:"pool_timeout"`
+
+	// KeyPrefix namespaces every key the helpers touch: "orders" makes
+	// "user:1" into "orders:user:1".
+	KeyPrefix string `mapstructure:"key_prefix"`
+
+	// NotFoundTTL caches a loader's ErrNotFound in GetOrLoad for this long.
+	// Zero disables negative caching.
+	NotFoundTTL time.Duration `mapstructure:"not_found_ttl"`
+	// TTLJitter randomises GetOrLoad TTLs by up to this fraction (0.1 = ±10%)
+	// so keys written together don't expire together. Zero uses 0.1; negative disables.
+	TTLJitter float64 `mapstructure:"ttl_jitter"`
 }
 
-// GoRedis is an interface that defines the methods for the GoRedis.
-// It is used to define the methods for the GoRedis.
+// GoRedis is the client returned by Open and New.
 type GoRedis interface {
-	Save(
-		ctx context.Context,
-		key string,
-		value any,
-		ttl time.Duration,
-	) error
-	Get(
-		ctx context.Context,
-		key string,
-		dest any,
-	) error
-	Delete(
-		ctx context.Context,
-		key string,
-	) error
-	DeleteByPattern(
-		ctx context.Context,
-		pattern string,
-		batch int64,
-	) error
+	// Client returns the underlying go-redis client. Keys passed to it are not
+	// prefixed: build them with Key.
+	Client() redis.UniversalClient
+	// Key joins parts with ":" and adds KeyPrefix.
+	Key(parts ...string) string
+	Ping(ctx context.Context) error
+	Close() error
+
+	// Save stores value as JSON. ttl 0 means no expiry.
+	Save(ctx context.Context, key string, value any, ttl time.Duration) error
+	// Get decodes the JSON at key into dest, or returns ErrNotFound.
+	Get(ctx context.Context, key string, dest any) error
+	Delete(ctx context.Context, keys ...string) error
+	// DeleteByPattern removes keys matching pattern (prefixed) using SCAN and UNLINK.
+	DeleteByPattern(ctx context.Context, pattern string, batch int64) error
+	// SetNX stores value as JSON only if key does not exist and reports whether it did.
+	SetNX(ctx context.Context, key string, value any, ttl time.Duration) (bool, error)
+
+	// GetOrLoad reads key into dest; on a miss it calls load once per key across
+	// concurrent callers, caches the result for ttl and decodes it into dest.
+	GetOrLoad(ctx context.Context, key string, ttl time.Duration, dest any, load func(ctx context.Context) (any, error)) error
+
+	// TryLock takes the lock once or returns ErrLockNotAcquired.
+	TryLock(ctx context.Context, key string, ttl time.Duration) (*Lock, error)
+	// Lock retries until the lock is taken or ctx is done.
+	Lock(ctx context.Context, key string, ttl time.Duration) (*Lock, error)
+
+	// Allow counts one hit against key in a sliding window of the given size.
+	Allow(ctx context.Context, key string, limit int, window time.Duration) (RateLimitResult, error)
+
+	// Idempotent runs fn at most once per key within ttl and stores its result.
+	Idempotent(ctx context.Context, key string, ttl time.Duration, dest any, fn func(ctx context.Context) (any, error)) (replayed bool, err error)
+
+	// Publish sends value as JSON on a Pub/Sub channel (prefixed).
+	Publish(ctx context.Context, channel string, value any) error
+	// Subscribe calls handler for each message until ctx is done.
+	Subscribe(ctx context.Context, handler MessageHandler, channels ...string) error
+
+	// Produce appends value as JSON to a stream (prefixed) and returns its ID.
+	Produce(ctx context.Context, stream string, value any, opts ...ProduceOption) (string, error)
+	// Consume reads a stream through a consumer group until ctx is done.
+	Consume(ctx context.Context, cfg ConsumerConfig, handler StreamHandler) error
 }
 
-// rds is a struct that represents the redis.
-// It is used to represent the redis.
+// Option customises Open.
+type Option func(*settings)
+
+type settings struct {
+	debug  bool
+	modify func(*redis.UniversalOptions)
+}
+
+// WithDebug logs each operation's key at Debug level. Values are never logged.
+func WithDebug(on bool) Option { return func(s *settings) { s.debug = on } }
+
+// WithRedisOptions edits the go-redis options after the config is applied.
+func WithRedisOptions(fn func(*redis.UniversalOptions)) Option {
+	return func(s *settings) { s.modify = fn }
+}
+
 type rds struct {
-	rdb       *redis.Client
-	conf      GoRedisConfig
-	log       *logrus.Logger
-	withDebug bool
+	rdb    redis.UniversalClient
+	conf   GoRedisConfig
+	log    *logrus.Logger
+	debug  bool
+	prefix string
+	flight singleflight.Group
 }
 
-// New is a function that creates a new GoRedis.
-// It takes a GoRedisConfig, a pointer to a logrus.Logger, and a bool and returns a GoRedis.
-// This is used to create a new GoRedis.
+// Open connects and pings Redis, returning an error instead of exiting.
+func Open(ctx context.Context, conf GoRedisConfig, log *logrus.Logger, opts ...Option) (GoRedis, error) {
+	if log == nil {
+		log = gologger.NewLogger(
+			gologger.SetIsProduction(true),
+			gologger.SetServiceName("GoRedis"),
+		)
+	}
+	var s settings
+	for _, o := range opts {
+		o(&s)
+	}
+
+	uo, err := universalOptions(conf)
+	if err != nil {
+		return nil, err
+	}
+	if s.modify != nil {
+		s.modify(uo)
+	}
+
+	client := redis.NewUniversalClient(uo)
+	target := describeTarget(uo)
+	if err := client.Ping(ctx).Err(); err != nil {
+		_ = client.Close()
+		return nil, fmt.Errorf("goredis: connect %s: %w", target, err)
+	}
+	log.Infof("[GoRedis] Connected to Redis %s", target)
+
+	return &rds{
+		rdb:    client,
+		conf:   conf,
+		log:    log,
+		debug:  s.debug,
+		prefix: normalisePrefix(conf.KeyPrefix),
+	}, nil
+}
+
+// New is Open with a 5 second timeout that stops the program on failure.
 func New(conf GoRedisConfig, log *logrus.Logger, withDebug bool) GoRedis {
 	if log == nil {
 		log = gologger.NewLogger(
@@ -64,101 +184,204 @@ func New(conf GoRedisConfig, log *logrus.Logger, withDebug bool) GoRedis {
 			gologger.SetServiceName("GoRedis"),
 		)
 	}
-	client := redis.NewClient(&redis.Options{
-		Addr:         conf.Addr,
-		Password:     conf.Password,
-		DB:           conf.Database,
-		PoolSize:     10,
-		MinIdleConns: 10,
-		MaxRetries:   3,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 10 * time.Second,
-		PoolTimeout:  10 * time.Second,
-	})
-
-	// Verify connection is actually working
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	r, err := Open(ctx, conf, log, WithDebug(withDebug))
+	if err != nil {
+		log.Fatalf("[GoRedis] %v", err)
+	}
+	return r
+}
 
-	if err := client.Ping(ctx).Err(); err != nil {
-		log.Fatalf("[GoRedis] Failed to connect to Redis %s: %+v", fmt.Sprintf("redis://%s/%d", conf.Addr, conf.Database), err)
+func universalOptions(conf GoRedisConfig) (*redis.UniversalOptions, error) {
+	uo := &redis.UniversalOptions{
+		Addrs:      conf.Addrs,
+		MasterName: conf.MasterName,
+		Username:   conf.Username,
+		Password:   conf.Password,
+		DB:         conf.Database,
+		ClientName: conf.ClientName,
+	}
+	if len(uo.Addrs) == 0 && conf.Addr != "" {
+		uo.Addrs = []string{conf.Addr}
+	}
+	if conf.TLS {
+		uo.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
 
-	log.Infof("[GoRedis] Connected to Redis %s...", fmt.Sprintf("redis://%s/%d", conf.Addr, conf.Database))
+	if conf.URL != "" {
+		o, err := redis.ParseURL(conf.URL)
+		if err != nil {
+			return nil, fmt.Errorf("goredis: parse url: %w", err)
+		}
+		uo.Addrs = []string{o.Addr}
+		uo.DB = o.DB
+		if o.Username != "" {
+			uo.Username = o.Username
+		}
+		if o.Password != "" {
+			uo.Password = o.Password
+		}
+		if o.TLSConfig != nil {
+			uo.TLSConfig = o.TLSConfig
+		}
+		if o.ClientName != "" {
+			uo.ClientName = o.ClientName
+		}
+	}
+	if len(uo.Addrs) == 0 {
+		return nil, errors.New("goredis: no address: set URL, Addr or Addrs")
+	}
 
-	return &rds{
-		rdb:       client,
-		conf:      conf,
-		log:       log,
-		withDebug: withDebug,
+	uo.PoolSize = conf.PoolSize
+	uo.MinIdleConns = conf.MinIdleConns
+	uo.MaxRetries = conf.MaxRetries
+	uo.DialTimeout = conf.DialTimeout
+	uo.ReadTimeout = conf.ReadTimeout
+	uo.WriteTimeout = conf.WriteTimeout
+	uo.PoolTimeout = conf.PoolTimeout
+	return uo, nil
+}
+
+// describeTarget names the server for logs without the password.
+func describeTarget(uo *redis.UniversalOptions) string {
+	scheme := "redis"
+	if uo.TLSConfig != nil {
+		scheme = "rediss"
+	}
+	addrs := strings.Join(uo.Addrs, ",")
+	switch {
+	case uo.MasterName != "":
+		return fmt.Sprintf("sentinel %s@%s", uo.MasterName, addrs)
+	case len(uo.Addrs) > 1:
+		return fmt.Sprintf("cluster %s://%s", scheme, addrs)
+	default:
+		return fmt.Sprintf("%s://%s/%d", scheme, addrs, uo.DB)
 	}
 }
 
-// Save is a function that saves the value to the redis.
-// It takes a context, a string, a any, and a time.Duration and returns an error.
-// This is used to save the value to the redis.
+func normalisePrefix(p string) string {
+	p = strings.TrimSuffix(p, ":")
+	if p == "" {
+		return ""
+	}
+	return p + ":"
+}
+
+func (r *rds) Client() redis.UniversalClient { return r.rdb }
+
+func (r *rds) Key(parts ...string) string { return r.prefix + strings.Join(parts, ":") }
+
+func (r *rds) Ping(ctx context.Context) error { return r.rdb.Ping(ctx).Err() }
+
+func (r *rds) Close() error { return r.rdb.Close() }
+
+func (r *rds) debugf(format string, args ...any) {
+	if r.debug {
+		r.log.Debugf("[GoRedis] "+format, args...)
+	}
+}
+
 func (r *rds) Save(ctx context.Context, key string, value any, ttl time.Duration) error {
-	r.log.Infof("[GoRedis] Saving to Redis %s...", key)
 	data, err := json.Marshal(value)
 	if err != nil {
-		return err
+		return fmt.Errorf("goredis: encode %s: %w", key, err)
 	}
-	if r.withDebug {
-		r.log.Debug(string(data))
-	}
-	return r.rdb.Set(ctx, key, data, ttl).Err()
+	r.debugf("SET %s", r.Key(key))
+	return r.rdb.Set(ctx, r.Key(key), data, ttl).Err()
 }
 
-// Get is a function that gets the value from the redis.
-// It takes a context, a string, and a pointer to a any and returns an error.
-// This is used to get the value from the redis.
 func (r *rds) Get(ctx context.Context, key string, dest any) error {
-	r.log.Infof("[GoRedis] Getting from Redis %s...", key)
-	data, err := r.rdb.Get(ctx, key).Result()
+	r.debugf("GET %s", r.Key(key))
+	data, err := r.rdb.Get(ctx, r.Key(key)).Bytes()
+	if errors.Is(err, redis.Nil) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return err
 	}
-	if r.withDebug {
-		r.log.Debug(data)
+	return decode(key, data, dest)
+}
+
+func decode(key string, data []byte, dest any) error {
+	if isNotFoundMarker(data) {
+		return ErrNotFound
 	}
-	err = json.Unmarshal([]byte(data), dest)
-	if err != nil {
-		return err
+	if err := json.Unmarshal(data, dest); err != nil {
+		return fmt.Errorf("goredis: decode %s: %w", key, err)
 	}
 	return nil
 }
 
-// Delete is a function that deletes the value from the redis.
-// It takes a context, a string, and returns an error.
-// This is used to delete the value from the redis.
-func (r *rds) Delete(ctx context.Context, key string) error {
-	r.log.Infof("[GoRedis] Deleting from Redis %s...", key)
-	return r.rdb.Del(ctx, key).Err()
+func (r *rds) Delete(ctx context.Context, keys ...string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	full := make([]string, len(keys))
+	for i, k := range keys {
+		full[i] = r.Key(k)
+	}
+	r.debugf("DEL %v", full)
+	if _, ok := r.rdb.(*redis.ClusterClient); ok {
+		return unlinkEach(ctx, r.rdb, full)
+	}
+	return r.rdb.Del(ctx, full...).Err()
 }
 
-// DeleteByPattern is a function that deletes the value from the redis using a pattern.
-// It takes a context, a string, and a int64 and returns an error.
-// This is used to delete the value from the redis using a pattern.
 func (r *rds) DeleteByPattern(ctx context.Context, pattern string, batch int64) error {
-	r.log.Infof("[GoRedis] Deleting using pattern from Redis %s...", pattern)
-	var cursor uint64
-	if batch == 0 {
+	if batch <= 0 {
 		batch = 100
 	}
+	match := r.Key(pattern)
+	r.debugf("SCAN+UNLINK %s", match)
+	if c, ok := r.rdb.(*redis.ClusterClient); ok {
+		return c.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error {
+			return scanUnlink(ctx, node, match, batch, false)
+		})
+	}
+	return scanUnlink(ctx, r.rdb, match, batch, true)
+}
+
+func scanUnlink(ctx context.Context, c redis.Cmdable, match string, batch int64, multiKey bool) error {
+	var cursor uint64
 	for {
-		k, nc, err := r.rdb.Scan(ctx, cursor, pattern, batch).Result()
+		keys, next, err := c.Scan(ctx, cursor, match, batch).Result()
 		if err != nil {
 			return err
 		}
-		if len(k) > 0 {
-			if err := r.rdb.Del(ctx, k...).Err(); err != nil {
+		if len(keys) > 0 {
+			if multiKey {
+				err = c.Unlink(ctx, keys...).Err()
+			} else {
+				err = unlinkEach(ctx, c, keys)
+			}
+			if err != nil {
 				return err
 			}
 		}
-		cursor = nc
-		if cursor == 0 {
-			break
+		if cursor = next; cursor == 0 {
+			return nil
 		}
 	}
-	return nil
+}
+
+// unlinkEach unlinks keys one per command, as a Cluster rejects multi-key
+// commands that span hash slots.
+func unlinkEach(ctx context.Context, c redis.Cmdable, keys []string) error {
+	_, err := c.Pipelined(ctx, func(p redis.Pipeliner) error {
+		for _, k := range keys {
+			p.Unlink(ctx, k)
+		}
+		return nil
+	})
+	return err
+}
+
+func (r *rds) SetNX(ctx context.Context, key string, value any, ttl time.Duration) (bool, error) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return false, fmt.Errorf("goredis: encode %s: %w", key, err)
+	}
+	r.debugf("SET NX %s", r.Key(key))
+	return r.rdb.SetNX(ctx, r.Key(key), data, ttl).Result()
 }
