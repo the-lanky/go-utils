@@ -14,7 +14,7 @@ go get github.com/the-lanky/go-utils/v2
 import "github.com/the-lanky/go-utils/v2/gologger"
 ```
 
-Requires Go 1.24 or newer.
+Requires Go 1.27 or newer.
 
 ## Upgrading from v1
 
