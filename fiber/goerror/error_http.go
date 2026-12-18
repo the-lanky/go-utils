@@ -25,10 +25,13 @@ func (e *GoFiberErrorHttp) Error() string {
 // It takes a pointer to a GoFiberErrorCommon and returns an int.
 // This is used to return the status code.
 func (c *GoFiberErrorCommon) GetStatusCode() int {
-	if errDict.httpCodes[c.ErrorCode] == 0 {
-		return fiber.StatusInternalServerError
+	if status := errDict.httpCodes[c.ErrorCode]; status != 0 {
+		return status
 	}
-	return errDict.httpCodes[c.ErrorCode]
+	if status := defaultRequestErrors.httpCodes[c.ErrorCode]; status != 0 {
+		return status
+	}
+	return fiber.StatusInternalServerError
 }
 
 // ToGoFiberErrorHttp is a function that converts the GoFiberErrorCommon to a GoFiberErrorHttp.

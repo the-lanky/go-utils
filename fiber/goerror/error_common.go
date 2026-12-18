@@ -61,6 +61,9 @@ func ComposeClientError(code GoFiberErrorCode, err error) *GoFiberErrorCommon {
 		sm any                 = "Unknown error"
 		oe *GoFiberErrorCommon = errDict.errorCodes[code]
 	)
+	if oe == nil {
+		oe = defaultRequestErrors.errorCodes[code]
+	}
 	// An error that is already a GoFiberErrorCommon keeps its own message
 	// and trace; wrapping it again would nest "Error: ..., Trace: ..."
 	// inside itself.

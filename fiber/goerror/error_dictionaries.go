@@ -6,6 +6,13 @@ import "github.com/gofiber/fiber/v3"
 // It is used to represent the unknown error code.
 var UNKNOWN_ERROR GoFiberErrorCode = 0
 
+const (
+	// BAD_REQUEST indicates that the request could not be parsed.
+	BAD_REQUEST GoFiberErrorCode = 400
+	// VALIDATION_ERROR indicates that a parsed request failed validation.
+	VALIDATION_ERROR GoFiberErrorCode = 422
+)
+
 // GoFiberErrorDictionary is a struct that represents the error dictionary for the GoFiberErrorCommon.
 // It is used to represent the error dictionary for the GoFiberErrorCommon.
 type GoFiberErrorDictionary struct {
@@ -20,8 +27,20 @@ var errDict *GoFiberErrorDictionary = &GoFiberErrorDictionary{
 	httpCodes:  make(map[GoFiberErrorCode]int),
 }
 
+var defaultRequestErrors = GoFiberErrorDictionary{
+	errorCodes: map[GoFiberErrorCode]*GoFiberErrorCommon{
+		BAD_REQUEST:      {ClientMessage: "Bad request", ErrorCode: BAD_REQUEST},
+		VALIDATION_ERROR: {ClientMessage: "Validation failed", ErrorCode: VALIDATION_ERROR},
+	},
+	httpCodes: map[GoFiberErrorCode]int{
+		BAD_REQUEST:      fiber.StatusBadRequest,
+		VALIDATION_ERROR: fiber.StatusUnprocessableEntity,
+	},
+}
+
 // RegisterGoFiberError is a function that registers the error dictionary for the GoFiberErrorCommon.
 // It takes a map of GoFiberErrorCode and a map of GoFiberErrorCode and returns nothing.
+// Request error codes keep their defaults unless explicitly overridden.
 // This is used to register the error dictionary for the GoFiberErrorCommon.
 func RegisterGoFiberError(
 	errCodes map[GoFiberErrorCode]*GoFiberErrorCommon,

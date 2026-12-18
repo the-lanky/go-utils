@@ -59,3 +59,16 @@ func TestComposeUnknownCode(t *testing.T) {
 		t.Fatalf("got %+v status %d", e, e.GetStatusCode())
 	}
 }
+
+func TestRequestErrorDefaultsAfterRegistration(t *testing.T) {
+	register()
+	for code, status := range map[GoFiberErrorCode]int{
+		BAD_REQUEST:      http.StatusBadRequest,
+		VALIDATION_ERROR: http.StatusUnprocessableEntity,
+	} {
+		e := ComposeClientError(code, errors.New("invalid input"))
+		if e.ErrorCode != code || e.GetStatusCode() != status || e.ServerMessage != nil || e.ClientMessage == "Unknown error" {
+			t.Errorf("code %d produced %+v with status %d", code, e, e.GetStatusCode())
+		}
+	}
+}
