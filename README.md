@@ -38,11 +38,11 @@ Change imports from `github.com/the-lanky/go-utils/...` to `github.com/the-lanky
 | Package | Purpose |
 |---|---|
 | [`gologger`](#gologger) | logrus logger: colour console plus rotating JSON files |
-| [`fiber/gomiddleware`](#fiber-middleware-errors-and-responses) | Request ID and request/response logging |
+| [`fiber/gomiddleware`](#fiber-middleware-errors-and-responses) | Request ID, request/response logging, Redis rate limiting |
 | [`fiber/goerror`](#fiber-middleware-errors-and-responses) | App error codes mapped to HTTP status, Fiber error handler |
 | [`fiber/goresponse`](#fiber-middleware-errors-and-responses) | `{message, data, meta}` JSON envelope with pagination |
 | [`db/gopostgres`](#gopostgres) | GORM Postgres with retries, health check, context transactions, named connections |
-| [`goredis`](#goredis) | JSON cache helpers |
+| [`goredis`](#goredis) | Cache, cache-aside, locks, rate limiting, idempotency, Pub/Sub, Streams |
 | [`gorabbit`](#gorabbit) | Topic publish/consume with optional AES encryption |
 | [`goencrypt`](#goencrypt) | AES encrypt/decrypt of JSON values |
 | [`gominio`](#gominio) | MinIO upload and download |
@@ -165,16 +165,112 @@ Transactions in ctx are kept per database, so `Conn(ctx, reportingDB)` never ret
 
 ### goredis
 
-```go
-rdb := goredis.New(goredis.GoRedisConfig{Addr: "localhost:6379", Database: 0}, log, false)
+Requires Redis 6.2 or newer. Every helper below adds `KeyPrefix` to the keys, channels and streams you pass in.
 
-_ = rdb.Save(ctx, "user:1", user, 10*time.Minute)
-var u User
-err := rdb.Get(ctx, "user:1", &u) // redis.Nil when missing
-_ = rdb.DeleteByPattern(ctx, "user:*", 100)
+```go
+rdb, err := goredis.Open(ctx, goredis.GoRedisConfig{
+    URL:         "rediss://user:pass@cache:6380/0", // or Addr/Username/Password/Database/TLS
+    KeyPrefix:   "orders",                          // "user:1" is stored as "orders:user:1"
+    NotFoundTTL: 30 * time.Second,                  // cache "not found" in GetOrLoad
+}, log)
+if err != nil {
+    return err
+}
+defer rdb.Close()
+// goredis.New(conf, log, debug) still works: it pings with a 5s timeout and stops the program on failure.
 ```
 
-`New` pings Redis and stops the program if it can't connect.
+Give several `Addrs` for a Cluster or `MasterName` for Sentinel. Leave pool size and timeouts at zero to use go-redis defaults. `WithRedisOptions` lets you change anything else. `rdb.Ping(ctx)` is for health checks. `rdb.Client()` returns the raw go-redis client for any other command (counters, hashes, sorted sets). Keys given to the raw client are not prefixed, so build them with `rdb.Key("user", id)`.
+
+**Cache**
+
+```go
+_ = rdb.Save(ctx, "user:1", user, 10*time.Minute)
+err := rdb.Get(ctx, "user:1", &u)      // goredis.ErrNotFound when missing
+_ = rdb.Delete(ctx, "user:1", "user:2")
+_ = rdb.DeleteByPattern(ctx, "user:*", 100)
+
+// Cache-aside: on a miss, concurrent callers share one load.
+u, err := goredis.Remember(ctx, rdb, "user:"+id, 10*time.Minute, func(ctx context.Context) (User, error) {
+    return repo.Find(ctx, id) // return goredis.ErrNotFound to cache the miss for NotFoundTTL
+})
+```
+
+`Remember` (typed) and `GetOrLoad` (with a `dest` pointer) do the following:
+- They treat a Redis error as a miss, so an outage slows the service but doesn't break it.
+- They vary each TTL by ±10% (`TTLJitter`) so keys written together don't expire together.
+
+**Distributed lock**, for example a cron job that must run on only one replica:
+
+```go
+lock, err := rdb.TryLock(ctx, "lock:daily-report", time.Minute) // goredis.ErrLockNotAcquired if held
+if errors.Is(err, goredis.ErrLockNotAcquired) {
+    return nil // another replica is running it
+}
+defer lock.Unlock(ctx)
+// rdb.Lock(ctx, key, ttl) waits until the lock is free or ctx ends.
+// lock.Refresh(ctx, ttl) extends a long job; ErrLockLost means the lock expired and someone else may hold it.
+```
+
+**Rate limiting** uses a sliding window, and denied hits aren't counted:
+
+```go
+res, err := rdb.Allow(ctx, "otp:"+phone, 3, 10*time.Minute) // res.Allowed, res.Remaining, res.RetryAfter
+
+// Fiber middleware (429 + Retry-After; lets requests through if Redis is down unless FailClosed)
+auth := app.Group("/auth", gomiddleware.RateLimit(rdb, gomiddleware.RateLimitConfig{
+    Name: "auth", Limit: 5, Window: time.Minute, // KeyFunc defaults to the client IP
+}))
+auth.Post("/login", loginHandler)
+```
+
+**Idempotency keys**, for retried POSTs or messages delivered twice:
+
+```go
+var out PaymentResult
+replayed, err := rdb.Idempotent(ctx, "pay:"+c.Get("Idempotency-Key"), 24*time.Hour, &out,
+    func(ctx context.Context) (any, error) { return payments.Charge(ctx, req) })
+// The first call runs fn and stores its result. Repeats get the stored result with replayed=true.
+// goredis.ErrInProgress while the first call is still running. A failure frees the key for a retry.
+```
+
+**Pub/Sub** is fire and forget: subscribers that aren't connected miss the message. Use it for signals every instance should see:
+
+```go
+go rdb.Subscribe(ctx, func(ctx context.Context, m goredis.Message) error {
+    var ev Invalidate
+    if err := m.Decode(&ev); err != nil {
+        return err
+    }
+    localCache.Delete(ev.Key)
+    return nil
+}, "cache-invalidate") // blocks until ctx ends; handler errors and panics are logged
+
+_ = rdb.Publish(ctx, "cache-invalidate", Invalidate{Key: "user:1"})
+```
+
+**Streams** are a durable job queue with consumer groups:
+
+```go
+_, err := rdb.Produce(ctx, "emails", Email{To: "a@b.c"}, goredis.WithMaxLen(100_000))
+
+err := rdb.Consume(ctx, goredis.ConsumerConfig{
+    Stream: "emails", Group: "mailer", Concurrency: 4,
+    RetryAfter: 30 * time.Second, MaxDeliveries: 5, // then moved to "emails:dead"
+}, func(ctx context.Context, m goredis.StreamMessage) error {
+    var e Email
+    if err := m.Decode(&e); err != nil {
+        return err
+    }
+    return mailer.Send(ctx, e) // nil acknowledges; an error or panic retries after RetryAfter
+})
+// Consume blocks until ctx ends, then waits for in-flight messages (up to Block, default 2s).
+```
+
+- Delivery is at least once, so make handlers idempotent: `rdb.Idempotent(ctx, "email:"+m.ID, ...)`.
+- A message pending longer than `RetryAfter` is retried, including one left behind by a crashed worker. So set `RetryAfter` longer than your slowest handler.
+- Dead-letter entries keep the original `data` and add `source_id`, `deliveries` and `error`.
+- Pick RabbitMQ (`gorabbit`) when you need routing, delayed messages or very high volume. Pick Streams when you already run Redis and want simple queues.
 
 ### gorabbit
 
@@ -260,4 +356,14 @@ STARTTLS is used when the server offers it; port 465 uses implicit TLS.
 
 ```sh
 go build ./... && go vet ./... && go test -race ./...
+```
+
+Integration tests run when their database is configured:
+
+```sh
+docker run --rm -d -p 56379:6379 redis:7
+GOREDIS_TEST_URL=redis://localhost:56379/0 go test -race ./goredis/
+
+docker run --rm -d -p 55432:5432 -e POSTGRES_PASSWORD='p@ss word' postgres:16
+GOPOSTGRES_TEST_URL='postgres://postgres:p%40ss%20word@localhost:55432/postgres?sslmode=disable' go test -race ./db/gopostgres/
 ```
