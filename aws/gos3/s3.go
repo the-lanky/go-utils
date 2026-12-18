@@ -5,14 +5,14 @@ import (
 	"mime/multipart"
 	"strings"
 
-	"github.com/the-lanky/go-utils/v2/gologger"
+	"github.com/the-lanky/go-utils/v3/gologger"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 )
 
 type GoS3Config struct {
@@ -25,7 +25,7 @@ type GoS3Config struct {
 
 type gos3 struct {
 	client *s3.Client
-	log    *logrus.Logger
+	log    *zap.Logger
 	conf   GoS3Config
 }
 
@@ -34,13 +34,14 @@ var GoS3Client *gos3
 func InitGoS3(
 	ctx context.Context,
 	conf GoS3Config,
-	log *logrus.Logger,
+	log *zap.Logger,
 ) {
 	if log == nil {
 		log = gologger.NewLogger(
 			gologger.SetServiceName("GoS3"),
 		)
 	}
+	log = log.Named("GoS3")
 
 	cnf, er := config.LoadDefaultConfig(
 		ctx,
@@ -48,7 +49,7 @@ func InitGoS3(
 		config.WithBaseEndpoint(conf.BaseEndpoint),
 	)
 	if er != nil {
-		log.Fatalf("[GoS3] Error loading default config: %+v", er)
+		log.Fatal("load aws config failed", zap.Error(er))
 	}
 
 	client := s3.NewFromConfig(cnf, func(o *s3.Options) {
@@ -91,11 +92,11 @@ func (g *gos3) UploadFile(
 		Body:   file,
 	})
 	if err != nil {
-		g.log.Errorf("[GoS3] Error uploading file: %+v", err)
+		gologger.FromContext(ctx, g.log).Error("upload file failed", zap.String("bucket", uploadDest), zap.String("key", key), zap.Error(err))
 		return nil, err
 	}
 
-	g.log.Info("[GoS3] File uploaded successfully...")
+	gologger.FromContext(ctx, g.log).Info("file uploaded", zap.String("bucket", uploadDest), zap.String("key", key))
 
 	return &GoS3UploadFileResult{
 		ID:       res.UploadID,

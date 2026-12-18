@@ -3,15 +3,14 @@ package gomiddleware
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/the-lanky/go-utils/v2/goredis"
+	"github.com/the-lanky/go-utils/v3/goredis"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 )
 
 type fakeLimiter struct {
@@ -26,11 +25,7 @@ func (f *fakeLimiter) Allow(_ context.Context, key string, limit int, _ time.Dur
 	return f.res, f.err
 }
 
-func quietLog() *logrus.Logger {
-	l := logrus.New()
-	l.SetOutput(io.Discard)
-	return l
-}
+func quietLog() *zap.Logger { return zap.NewNop() }
 
 func runLimited(t *testing.T, f *fakeLimiter, cfg RateLimitConfig) *httptest.ResponseRecorder {
 	t.Helper()

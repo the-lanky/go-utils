@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"go.uber.org/zap"
 )
 
 var (
@@ -81,7 +83,7 @@ func (r *rds) TryLock(ctx context.Context, key string, ttl time.Duration) (*Lock
 	if !ok {
 		return nil, ErrLockNotAcquired
 	}
-	r.debugf("locked %s", full)
+	r.debugOp(ctx, "locked", zap.String("key", full))
 	return &Lock{rdb: r.rdb, key: full, token: token}, nil
 }
 

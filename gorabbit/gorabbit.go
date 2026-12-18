@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/the-lanky/go-utils/v2/gologger"
+	"github.com/the-lanky/go-utils/v3/gologger"
 
 	"github.com/google/uuid"
 	"github.com/rabbitmq/amqp091-go"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 )
 
 // ConsumerFunc is a type that represents the consumer function.
@@ -66,7 +66,7 @@ type GoRabbit interface {
 type rbt struct {
 	acn                   *amqp091.Connection
 	ach                   *amqp091.Channel
-	log                   *logrus.Logger
+	log                   *zap.Logger
 	withMessageEncryption bool
 	cr                    *crypto
 	conf                  GoRabbitConfiguration
@@ -79,7 +79,8 @@ func (r *rbt) Publish(
 	ctx context.Context,
 	opt GoRabbitPublisherOption,
 ) error {
-	r.log.Info("[GoRabbit] Publishing message...")
+	log := gologger.FromContext(ctx, r.log)
+	log.Info("publishing message", zap.String("topic", opt.Topic))
 
 	if r.trimSpace(opt.Topic) == "" {
 		return errors.New("topic is required")
@@ -114,14 +115,13 @@ func (r *rbt) Publish(
 	for ok := true; ok; ok = idxProcess < sb && !success {
 		mut.Lock()
 
-		r.log.Infof(
-			"[GoRabbit] [%d] [%s] Publishing topic: '%s'",
-			idxProcess,
-			uid,
-			opt.Topic,
+		log.Info("publishing topic",
+			zap.Int("attempt", idxProcess),
+			zap.String("messageId", uid),
+			zap.String("topic", opt.Topic),
 		)
 		if r.conf.Debug {
-			r.log.Debug(opt.Message)
+			log.Debug("message payload", zap.String("messageId", uid), zap.Any("message", opt.Message))
 		}
 
 		var (
@@ -132,11 +132,10 @@ func (r *rbt) Publish(
 		if r.withMessageEncryption {
 			msg, err2 = r.cr.encrypt(opt.Message)
 			if err2 != nil {
-				r.log.Errorf(
-					"[GoRabbit] [%d] [%s] Error encrypting message: %s",
-					idxProcess,
-					uid,
-					err2.Error(),
+				log.Error("encrypt message failed",
+					zap.Int("attempt", idxProcess),
+					zap.String("messageId", uid),
+					zap.Error(err2),
 				)
 				idxProcess++
 				err = err2
@@ -147,11 +146,10 @@ func (r *rbt) Publish(
 		} else {
 			msg, err2 = r.cr.toBytes(opt.Message)
 			if err2 != nil {
-				r.log.Errorf(
-					"[GoRabbit] [%d] [%s] Error converting message to bytes: %s",
-					idxProcess,
-					uid,
-					err2.Error(),
+				log.Error("encode message failed",
+					zap.Int("attempt", idxProcess),
+					zap.String("messageId", uid),
+					zap.Error(err2),
 				)
 				idxProcess++
 				err = err2
@@ -174,11 +172,10 @@ func (r *rbt) Publish(
 			},
 		)
 		if err2 != nil {
-			r.log.Errorf(
-				"[GoRabbit] [%d] [%s] Error publishing message: %s",
-				idxProcess,
-				uid,
-				err2.Error(),
+			log.Error("publish message failed",
+				zap.Int("attempt", idxProcess),
+				zap.String("messageId", uid),
+				zap.Error(err2),
 			)
 			idxProcess++
 			err = err2
@@ -192,19 +189,15 @@ func (r *rbt) Publish(
 	}
 
 	if err != nil && !success {
-		r.log.Errorf(
-			"[GoRabbit] [%s] Error publishing message. Attempts: %d/%d",
-			uid,
-			idxProcess,
-			sb,
+		log.Error("publish message gave up",
+			zap.String("messageId", uid),
+			zap.Int("attempts", idxProcess),
+			zap.Int("maxAttempts", sb),
 		)
 		return err
 	}
 
-	r.log.Infof(
-		"[GoRabbit] [%s] Message published successfully",
-		uid,
-	)
+	log.Info("message published", zap.String("messageId", uid))
 
 	return nil
 }
@@ -224,7 +217,7 @@ func (r *rbt) Listen(consumers GoRabbitConsumerMessages) {
 		false,
 		nil,
 	); err != nil {
-		r.log.Fatalf("[GoRabbit] Error declaring exchange: %s", err.Error())
+		r.log.Fatal("declare exchange failed", zap.String("exchange", exc), zap.Error(err))
 	}
 
 	for queue := range consumers {
@@ -237,9 +230,9 @@ func (r *rbt) Listen(consumers GoRabbitConsumerMessages) {
 			nil,
 		)
 		if err != nil {
-			r.log.Fatalf("[GoRabbit] Error declaring queue: '%s'", err.Error())
+			r.log.Fatal("declare queue failed", zap.String("queue", queue), zap.Error(err))
 		} else {
-			r.log.Infof("[GoRabbit] Group queue declared: '%s'", q.Name)
+			r.log.Info("queue declared", zap.String("queue", q.Name))
 		}
 
 		topics := consumers[queue]
@@ -251,16 +244,15 @@ func (r *rbt) Listen(consumers GoRabbitConsumerMessages) {
 				false,
 				nil,
 			); err != nil {
-				r.log.Fatalf(
-					"[GoRabbit] Error binding queue: '%s' -> '%s'",
-					q.Name,
-					topic,
+				r.log.Fatal("bind queue failed",
+					zap.String("queue", q.Name),
+					zap.String("topic", topic),
+					zap.Error(err),
 				)
 			} else {
-				r.log.Infof(
-					"[GoRabbit] Group queue binded: '%s' -> '%s'",
-					q.Name,
-					topic,
+				r.log.Info("queue bound",
+					zap.String("queue", q.Name),
+					zap.String("topic", topic),
 				)
 			}
 		}
@@ -275,12 +267,12 @@ func (r *rbt) Listen(consumers GoRabbitConsumerMessages) {
 			nil,
 		)
 		if err != nil {
-			r.log.Fatalf("[GoRabbit] Error consuming queue: '%s'", err.Error())
+			r.log.Fatal("consume queue failed", zap.String("queue", q.Name), zap.Error(err))
 		}
 
 		go r.consumeMessages(consumers, queue, messages)
 
-		r.log.Infof("[GoRabbit] Queue '%s' started", queue)
+		r.log.Info("queue started", zap.String("queue", queue))
 	}
 }
 
@@ -297,7 +289,7 @@ func (r *rbt) consumeMessages(
 	for msg := range msgs {
 		r.handleDelivery(consumers, queue, msg)
 	}
-	r.log.Errorf("[GoRabbit] Queue '%s' delivery channel closed, consumer stopped", queue)
+	r.log.Error("delivery channel closed, consumer stopped", zap.String("queue", queue))
 }
 
 // handleDelivery runs the consumer registered for one message.
@@ -310,60 +302,40 @@ func (r *rbt) handleDelivery(
 ) {
 	messageId := msg.MessageId
 	topic := msg.RoutingKey
+	log := r.log.With(zap.String("messageId", messageId), zap.String("topic", topic))
 
 	defer func() {
 		if rc := recover(); rc != nil {
-			r.log.Errorf(
-				"[GoRabbit] [%s] [%s] Consumer panic: %v\n%s",
-				messageId,
-				topic,
-				rc,
-				debug.Stack(),
+			log.Error("consumer panic",
+				zap.Any("panic", rc),
+				zap.ByteString("stack", debug.Stack()),
 			)
 		}
 	}()
 
-	r.log.Infof(
-		"[GoRabbit] [%s] [%s] Consuming topic...",
-		messageId,
-		topic,
-	)
+	log.Info("consuming message")
 
 	consumer, ok := consumers[queue][topic]
 	if !ok {
-		r.log.Errorf(
-			"[GoRabbit] [%s] [%s] Consumer not found",
-			messageId,
-			topic,
-		)
+		log.Error("consumer not found")
 		return
 	}
 
 	if r.withMessageEncryption {
 		decrypted, err := r.cr.decrypt(string(msg.Body))
 		if err != nil {
-			r.log.Errorf(
-				"[GoRabbit] [%s] [%s] Error decrypting message: %s",
-				messageId,
-				topic,
-				err.Error(),
-			)
+			log.Error("decrypt message failed", zap.Error(err))
 			return
 		}
 		msg.Body = decrypted
 	}
 
 	if r.conf.Debug {
-		r.log.Info(string(msg.Body))
+		log.Info("message payload", zap.ByteString("body", msg.Body))
 	}
 
 	if err := consumer.Consume(msg); err != nil {
-		r.log.Errorf(
-			"[GoRabbit] [%s] [%s] Error consuming message: %s",
-			messageId,
-			topic,
-			err.Error(),
-		)
+		log.Error("consume message failed", zap.Error(err))
 	}
 }
 
@@ -373,17 +345,17 @@ func (r *rbt) handleDelivery(
 func (r *rbt) Close() {
 	if r.ach != nil {
 		if err := r.ach.Close(); err != nil {
-			r.log.Errorf("[GoRabbit] Error closing channel: %s", err.Error())
+			r.log.Error("close channel failed", zap.Error(err))
 		} else {
-			r.log.Info("[GoRabbit] Channel closed successfully")
+			r.log.Info("channel closed")
 		}
 	}
 
 	if r.acn != nil {
 		if err := r.acn.Close(); err != nil {
-			r.log.Errorf("[GoRabbit] Error closing connection: %s", err.Error())
+			r.log.Error("close connection failed", zap.Error(err))
 		} else {
-			r.log.Info("[GoRabbit] Connection closed successfully")
+			r.log.Info("connection closed")
 		}
 	}
 }
@@ -414,22 +386,23 @@ type GoRabbitConfiguration struct {
 }
 
 // New is a function that creates a new GoRabbit.
-// It takes a GoRabbitConfiguration and a pointer to a logrus.Logger and returns a GoRabbit.
+// It takes a GoRabbitConfiguration and a *zap.Logger and returns a GoRabbit.
 // This is used to create a new GoRabbit.
 func New(
 	opt GoRabbitConfiguration,
-	log *logrus.Logger,
+	log *zap.Logger,
 ) GoRabbit {
 	if log == nil {
 		log = gologger.NewLogger(
 			gologger.SetServiceName("GoRabbit"),
 		)
 	}
+	log = log.Named("GoRabbit")
 
 	withMessageEncryption := len(opt.Secret) > 0
 	if withMessageEncryption {
 		if err := validateKey(opt.Secret); err != nil {
-			log.Fatalf("[GoRabbit] Invalid secret: %s", err.Error())
+			log.Fatal("invalid secret", zap.Error(err))
 		}
 	}
 
@@ -443,12 +416,12 @@ func New(
 
 	conn, err := amqp091.Dial(dsn)
 	if err != nil {
-		log.Fatalf("[GoRabbit] Error connecting to RabbitMQ: %s", err.Error())
+		log.Fatal("connect to rabbitmq failed", zap.Error(err))
 	}
 
 	ch, err := conn.Channel()
 	if err != nil {
-		log.Fatalf("[GoRabbit] Error opening channel: %s", err.Error())
+		log.Fatal("open channel failed", zap.Error(err))
 	}
 
 	return &rbt{

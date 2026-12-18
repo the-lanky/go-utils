@@ -2,19 +2,16 @@ package gorabbit
 
 import (
 	"errors"
-	"io"
 	"testing"
 
 	"github.com/rabbitmq/amqp091-go"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 )
 
 // newTestRbt returns a client with no channel: if anything called Listen
 // again (the old panic recovery did), the test would crash on a nil channel.
 func newTestRbt() *rbt {
-	log := logrus.New()
-	log.SetOutput(io.Discard)
-	return &rbt{log: log, cr: initCrypto("")}
+	return &rbt{log: zap.NewNop(), cr: initCrypto("")}
 }
 
 func delivery(topic string) amqp091.Delivery {

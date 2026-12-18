@@ -4,19 +4,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 )
 
 func newTestApp() *fiber.App {
 	register()
-	log := logrus.New()
-	log.SetOutput(io.Discard)
+	log := zap.NewNop()
 
 	app := fiber.New(fiber.Config{ErrorHandler: NewErrorHandler(log)})
 	app.Get("/unauthorized", func(c fiber.Ctx) error { return fiber.ErrUnauthorized })

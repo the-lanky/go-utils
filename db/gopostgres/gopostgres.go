@@ -11,13 +11,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/the-lanky/go-utils/v2/gologger"
+	"github.com/the-lanky/go-utils/v3/gologger"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	grmlog "gorm.io/gorm/logger"
 )
 
 // GoPostgres is an open connection pool.
@@ -78,21 +77,21 @@ const (
 type postgre struct {
 	db  *gorm.DB
 	sql *sql.DB
-	log *logrus.Logger
+	log *zap.Logger
 }
 
 // New opens the database like Open and stops the program if it can't connect.
 func New(
 	isProduction bool,
 	config GoPostgresConfiguration,
-	log *logrus.Logger,
+	log *zap.Logger,
 ) GoPostgres {
 	if log == nil {
 		log = defaultLogger(isProduction)
 	}
 	pg, err := Open(context.Background(), isProduction, config, log)
 	if err != nil {
-		log.Fatalf("[GoPostgres] %v", err)
+		log.Named("GoPostgres").Fatal("postgres connect failed", zap.Error(err))
 	}
 	return pg
 }
@@ -104,12 +103,13 @@ func Open(
 	ctx context.Context,
 	isProduction bool,
 	config GoPostgresConfiguration,
-	log *logrus.Logger,
+	log *zap.Logger,
 	opts ...Option,
 ) (GoPostgres, error) {
 	if log == nil {
 		log = defaultLogger(isProduction)
 	}
+	log = log.Named("GoPostgres")
 	var o options
 	for _, opt := range opts {
 		opt(&o)
@@ -127,7 +127,7 @@ func Open(
 		gormConfig = &c
 	}
 	if gormConfig.Logger == nil {
-		gormConfig.Logger = newGormLogger(isProduction, config, log)
+		gormConfig.Logger = newGormLogger(config, log)
 	}
 	// Ping ourselves, with ctx, so a cancelled ctx stops a hanging connect.
 	gormConfig.DisableAutomaticPing = true
@@ -138,7 +138,7 @@ func Open(
 		interval = config.RetryInterval
 	}
 
-	log.Infof("[GoPostgres] Connecting to %s...", target)
+	log.Info("connecting", zap.String("target", target))
 
 	var db *gorm.DB
 	var sqlDB *sql.DB
@@ -154,7 +154,13 @@ func Open(
 		if attempt >= retries {
 			return nil, fmt.Errorf("gopostgres: connect to %s failed after %d attempt(s): %w", target, attempt, err)
 		}
-		log.Warnf("[GoPostgres] Attempt %d/%d failed: %v; retrying in %s", attempt, retries, err, interval)
+		log.Warn("connect attempt failed, retrying",
+			zap.String("target", target),
+			zap.Int("attempt", attempt),
+			zap.Int("maxAttempts", retries),
+			zap.Duration("retryIn", interval),
+			zap.Error(err),
+		)
 
 		timer := time.NewTimer(interval)
 		select {
@@ -172,7 +178,7 @@ func Open(
 		sqlDB.SetConnMaxIdleTime(config.ConnectionMaxIdleTime)
 	}
 
-	log.Infof("[GoPostgres] Connected to %s", target)
+	log.Info("connected", zap.String("target", target))
 	return &postgre{db: db, sql: sqlDB, log: log}, nil
 }
 
@@ -210,9 +216,9 @@ func (p *postgre) Ping(ctx context.Context) error {
 func (p *postgre) Close() {
 	if sql := p.sql; sql != nil {
 		if err := sql.Close(); err != nil {
-			p.log.Errorf("[GoPostgres] Error closing database connection: %v", err)
+			p.log.Error("close database connection failed", zap.Error(err))
 		} else {
-			p.log.Info("[GoPostgres] Database connection closed successfully")
+			p.log.Info("database connection closed")
 		}
 	}
 }
@@ -290,27 +296,10 @@ func quoteValue(v string) string {
 	return "'" + v + "'"
 }
 
-func newGormLogger(isProduction bool, c GoPostgresConfiguration, log *logrus.Logger) grmlog.Interface {
-	level := grmlog.Warn // slow queries and errors
-	if c.EnableQueryLogging {
-		level = grmlog.Info // every query
-	}
-	return grmlog.New(
-		log.WithField("source", "gorm"),
-		grmlog.Config{
-			SlowThreshold:             orDefault(c.SlowSqlThreshold, defaultSlowThreshold),
-			LogLevel:                  level,
-			IgnoreRecordNotFoundError: true,
-			Colorful:                  !isProduction,
-		},
-	)
-}
-
-func defaultLogger(isProduction bool) *logrus.Logger {
+func defaultLogger(isProduction bool) *zap.Logger {
 	return gologger.NewLogger(
 		gologger.SetIsProduction(isProduction),
 		gologger.SetServiceName("GoPostgres Database"),
-		gologger.SetPrettyPrint(true),
 	)
 }
 

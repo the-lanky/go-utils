@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"go.uber.org/zap"
 )
 
 // dataField is the stream entry field that holds the JSON payload.
@@ -38,7 +40,7 @@ func (r *rds) Produce(ctx context.Context, stream string, value any, opts ...Pro
 	for _, o := range opts {
 		o(args)
 	}
-	r.debugf("XADD %s", args.Stream)
+	r.debugOp(ctx, "XADD", zap.String("stream", args.Stream))
 	return r.rdb.XAdd(ctx, args).Result()
 }
 
@@ -138,7 +140,7 @@ func (r *rds) Consume(ctx context.Context, cfg ConsumerConfig, handler StreamHan
 	if err := c.ensureGroup(ctx); err != nil {
 		return err
 	}
-	r.log.Infof("[GoRedis] Consuming %s as group %s (%d workers)", c.stream, cfg.Group, cfg.Concurrency)
+	r.logger(ctx).Info("consuming stream", zap.String("stream", c.stream), zap.String("group", cfg.Group), zap.Int("workers", cfg.Concurrency))
 
 	var wg sync.WaitGroup
 	for i := range cfg.Concurrency {
@@ -182,7 +184,7 @@ func (c *consumer) work(ctx context.Context, name string) {
 			if ctx.Err() != nil {
 				return
 			}
-			c.r.log.Errorf("[GoRedis] read %s: %v", c.stream, err)
+			c.r.logger(ctx).Error("read stream failed", zap.String("stream", c.stream), zap.Error(err))
 			if strings.HasPrefix(err.Error(), "NOGROUP") { // stream or group was deleted
 				_ = c.ensureGroup(ctx)
 			}
@@ -210,7 +212,7 @@ func (c *consumer) reclaim(ctx context.Context, name string) {
 	}).Result()
 	if err != nil || len(pending) == 0 {
 		if err != nil && ctx.Err() == nil {
-			c.r.log.Errorf("[GoRedis] list pending %s: %v", c.stream, err)
+			c.r.logger(ctx).Error("list pending failed", zap.String("stream", c.stream), zap.Error(err))
 		}
 		return
 	}
@@ -229,7 +231,7 @@ func (c *consumer) reclaim(ctx context.Context, name string) {
 	}).Result()
 	if err != nil {
 		if ctx.Err() == nil {
-			c.r.log.Errorf("[GoRedis] claim pending %s: %v", c.stream, err)
+			c.r.logger(ctx).Error("claim pending failed", zap.String("stream", c.stream), zap.Error(err))
 		}
 		return
 	}
@@ -261,16 +263,16 @@ func (c *consumer) process(ctx context.Context, m redis.XMessage, deliveries int
 		return
 	}
 	if c.cfg.MaxDeliveries > 0 && deliveries >= c.cfg.MaxDeliveries {
-		c.r.log.Errorf("[GoRedis] message %s on %s failed (attempt %d, giving up): %v", m.ID, c.stream, deliveries, err)
+		c.r.logger(ctx).Error("message failed, giving up", zap.String("id", m.ID), zap.String("stream", c.stream), zap.Int64("attempt", int64(deliveries)), zap.Error(err))
 		c.deadLetter(ctx, m, deliveries, err.Error())
 		return
 	}
-	c.r.log.Warnf("[GoRedis] message %s on %s failed (attempt %d, retry in %s): %v", m.ID, c.stream, deliveries, c.cfg.RetryAfter, err)
+	c.r.logger(ctx).Warn("message failed, will retry", zap.String("id", m.ID), zap.String("stream", c.stream), zap.Int64("attempt", int64(deliveries)), zap.Duration("retryAfter", c.cfg.RetryAfter), zap.Error(err))
 }
 
 func (c *consumer) ack(ctx context.Context, id string) {
 	if err := c.r.rdb.XAck(context.WithoutCancel(ctx), c.stream, c.cfg.Group, id).Err(); err != nil {
-		c.r.log.Errorf("[GoRedis] ack %s on %s: %v", id, c.stream, err)
+		c.r.logger(ctx).Error("ack failed", zap.String("id", id), zap.String("stream", c.stream), zap.Error(err))
 	}
 }
 
@@ -286,7 +288,7 @@ func (c *consumer) deadLetter(ctx context.Context, m redis.XMessage, deliveries 
 	values["deliveries"] = deliveries
 	values["error"] = reason
 	if err := c.r.rdb.XAdd(context.WithoutCancel(ctx), &redis.XAddArgs{Stream: c.dead, Values: values}).Err(); err != nil {
-		c.r.log.Errorf("[GoRedis] dead-letter %s to %s: %v", m.ID, c.dead, err)
+		c.r.logger(ctx).Error("dead-letter failed", zap.String("id", m.ID), zap.String("deadStream", c.dead), zap.Error(err))
 		return // leave it pending rather than lose it
 	}
 	c.ack(ctx, m.ID)

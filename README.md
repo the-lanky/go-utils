@@ -2,25 +2,39 @@
 
 ![GitHub tag (latest by date)](https://img.shields.io/github/v/tag/the-lanky/go-utils?label=version)
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/the-lanky/go-utils/v2.svg)](https://pkg.go.dev/github.com/the-lanky/go-utils/v2)
+[![Go Reference](https://pkg.go.dev/badge/github.com/the-lanky/go-utils/v3.svg)](https://pkg.go.dev/github.com/the-lanky/go-utils/v3)
 
 Helpers for Go services built on [Fiber v3](https://github.com/gofiber/fiber): logging, HTTP middleware, error and response formats, and clients for Postgres, Redis, RabbitMQ, MinIO, S3 and SMTP.
 
 ```sh
-go get github.com/the-lanky/go-utils/v2
+go get github.com/the-lanky/go-utils/v3
 ```
 
 ```go
-import "github.com/the-lanky/go-utils/v2/gologger"
+import "github.com/the-lanky/go-utils/v3/gologger"
 ```
 
 Requires Go 1.27 or newer.
 
+## Upgrading from v2
+
+v3 replaces logrus with [zap](https://github.com/uber-go/zap). Change imports from `.../go-utils/v2/...` to `.../go-utils/v3/...`, then check these changes:
+
+- **Logger type**: every constructor, `gologger.New`/`NewLogger`, `gologger.Logger` and `RateLimitConfig.Log` use `*zap.Logger` instead of `*logrus.Logger`. In tests, pass `zap.NewNop()` instead of a logrus logger writing to `io.Discard`.
+- **Structured messages**: package logs are short messages with typed fields (`stream`, `key`, `queue`, `error`, …) plus a `component` field (`GoRedis`, `GoRabbit`, …), instead of `[GoRedis] ...` text. Update any log searches or alerts that match the old text.
+- **HTTP logs**: `HttpLogger` and the error handler log `http request`, `http response` or `http error` with the record in an `http` field, instead of one JSON string in `@message`. Sensitive headers, query parameters and JSON body keys are now masked and bodies are cut to 4 KB (see [gologger](#gologger)).
+- **Production stdout is JSON**: with `SetIsProduction(true)` stdout gets JSON lines instead of coloured text.
+- **Daily log files**: the file switches to a new `app-YYYY-MM-DD.log` at midnight, instead of keeping the start date, and dated files older than 28 days are deleted.
+- **Request ID**: `RequestID()` also puts `requestId` in `c.Context()`. Pass `c.Context()` to this module's packages and their logs carry it.
+- **Removed**: `gologger.SetPrettyPrint` (zap's JSON encoder writes one line per entry) and the exported `gologger.LogFileHook`.
+- **Stack traces**: Error-level entries and above include a `stacktrace`.
+- **Flush on exit**: call `defer log.Sync()` in `main`.
+
 ## Upgrading from v1
 
-Change imports from `github.com/the-lanky/go-utils/...` to `github.com/the-lanky/go-utils/v2/...`, then check these changes:
+Change imports from `github.com/the-lanky/go-utils/...` to `github.com/the-lanky/go-utils/v3/...`, then check these changes and the v2 changes above:
 
-- **Encrypted format** (`gorabbit`, `goencrypt`): each message now carries a random IV in front of the ciphertext. Data and messages encrypted with v1 can't be decrypted by v2, so upgrade every publisher and consumer together.
+- **Encrypted format** (`gorabbit`, `goencrypt`): each message now carries a random IV in front of the ciphertext. Data and messages encrypted with v1 can't be decrypted by v2 or later, so upgrade every publisher and consumer together.
 - **Secret length**: secrets must be exactly 16, 24 or 32 bytes; any other length stops the program at startup. An empty `gorabbit` secret now turns encryption off instead of crashing.
 - **S3 bucket name**: `ProjectName` and the bucket argument are joined with `-` (`myproject-images`, not `myprojectimages`).
 - **Errors**: Fiber's own errors (404 unknown route, 401, …) now keep their status instead of becoming 500.
@@ -29,15 +43,15 @@ Change imports from `github.com/the-lanky/go-utils/...` to `github.com/the-lanky
 
 ## Conventions
 
-- Constructors take an optional `*logrus.Logger`. Pass `nil` and the package builds its own with `gologger.NewLogger`; it never replaces your global logger.
-- Constructors connect straight away and stop the program (`log.Fatalf`) if the connection or configuration is invalid, so call them at startup.
+- Constructors take an optional `*zap.Logger`. Pass `nil` and the package builds its own with `gologger.NewLogger`; it never replaces your global logger.
+- Constructors connect straight away and stop the program (`log.Fatal`) if the connection or configuration is invalid, so call them at startup.
 - Config structs carry `mapstructure` tags, so they load directly from Viper.
 
 ## Packages
 
 | Package | Purpose |
 |---|---|
-| [`gologger`](#gologger) | logrus logger: colour console plus rotating JSON files |
+| [`gologger`](#gologger) | zap logger: colour console plus rotating JSON files |
 | [`fiber/gomiddleware`](#fiber-middleware-errors-and-responses) | Request ID, request/response logging, Redis rate limiting |
 | [`fiber/goerror`](#fiber-middleware-errors-and-responses) | App error codes mapped to HTTP status, Fiber error handler |
 | [`fiber/goresponse`](#fiber-middleware-errors-and-responses) | `{message, data, meta}` JSON envelope with pagination |
@@ -55,12 +69,51 @@ Change imports from `github.com/the-lanky/go-utils/...` to `github.com/the-lanky
 log := gologger.New(
     gologger.SetServiceName("orders-api"),
     gologger.SetIsProduction(true), // Info level; Debug otherwise
-    gologger.SetPrettyPrint(false),
     gologger.SetFields(map[string]any{"region": "ap-southeast-1"}),
 )
+defer log.Sync() // flush before exit
+
+log.Info("order created", zap.String("orderId", id), zap.Int("items", n))
 ```
 
-`New` also stores the logger in `gologger.Logger`. `NewLogger` returns one without touching the global. Files go to `logs/app-YYYY-MM-DD.log` (10 MB per file, 3 backups, 28 days, gzip).
+`New` also stores the logger in `gologger.Logger`. `NewLogger` returns one without touching the global.
+
+**Output.** Development: coloured text on stdout, Debug level. Production: JSON on stdout, Info level. By default every entry is also written as a JSON line to `logs/app-YYYY-MM-DD.log`. A new file starts each day, a day's file is split at 10 MB (3 backups, gzip), and dated files older than 28 days are deleted. JSON lines have `@time`, `@level`, `@message`, `component`, `caller`, your fields, and `serviceName`, `isProduction` and the `SetFields` values. Options: `SetFileOutput(false)` turns the file off (stdout only, for containers), and `SetLogDir("/var/log/orders")` changes the directory.
+
+**Scoping without `With`.** `Named` sets the `component` field. Names nest: `orders.GoRedis`.
+
+```go
+log := gologger.Named("orders")        // global logger, component=orders
+repoLog := log.Named("repo")           // component=orders.repo
+```
+
+**Request ID everywhere.** `gomiddleware.RequestID()` puts `requestId` in `c.Context()`. Log from a handler with `gologger.Ctx`, and pass `c.Context()` down to repositories and clients. The logs from this module's packages (Redis, Postgres queries, RabbitMQ publish, MinIO/S3) then carry the same `requestId`.
+
+```go
+func (h *Handler) Create(c fiber.Ctx) error {
+    ctx := c.Context()
+    gologger.Ctx(ctx).Info("creating order", zap.String("user", uid)) // has requestId
+    return h.repo.Create(ctx, order)                                   // its Redis/SQL logs too
+}
+```
+
+Add your own request-scoped fields with `ctx = gologger.WithFields(ctx, zap.String("tenant", t))`. Inside your own types, `gologger.FromContext(ctx, myLogger)` adds the context fields to a logger you already hold. If you prefer loose key/value pairs to typed fields, use `log.Sugar().Infow("order created", "orderId", id)`.
+
+**HTTP log redaction.** `HttpLogger` and `goerror.NewErrorHandler` always mask these:
+- headers `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` and `X-Api-Key`;
+- query parameters and JSON body keys (at any depth) whose names contain `password`, `token`, `secret`, `authorization` or `apiKey`.
+
+Request and response bodies are cut to 4096 bytes. Options add to the defaults:
+
+```go
+opts := []gologger.HTTPOption{
+    gologger.RedactHeaders("X-Session"),
+    gologger.RedactBodyKeys("cardNumber", "pin"),
+    gologger.MaxBodyBytes(1024),
+}
+app := fiber.New(fiber.Config{ErrorHandler: goerror.NewErrorHandler(log, opts...)})
+app.Use(gomiddleware.RequestID(), gomiddleware.HttpLogger(log, opts...))
+```
 
 ### Fiber middleware, errors and responses
 
@@ -125,7 +178,7 @@ app.Get("/readyz", func(c fiber.Ctx) error { return pg.Ping(c.Context()) })
 
 `Open` returns an error; `New(isProduction, config, log)` does the same but stops the program when it can't connect. `URL`, when set (a `postgres://` URL or a `key=value` string), is used instead of the individual fields. Field values are escaped, so passwords may contain any character. Retries wait `RetryInterval` between attempts and stop when `ctx` is cancelled. Pass GORM settings with `gopostgres.WithGormConfig(&gorm.Config{...})`.
 
-Defaults: 10 idle and 100 open connections, 1 h connection lifetime, no idle timeout, 2 s slow-query threshold, `sslmode=disable`. SQL logs go through the logrus logger (field `source=gorm`): every query when `EnableQueryLogging` is on, otherwise only slow queries and errors. "Record not found" is not logged.
+Defaults: 10 idle and 100 open connections, 1 h connection lifetime, no idle timeout, 2 s slow-query threshold, `sslmode=disable`. SQL logs go through the zap logger with `source=gorm` and `sql`, `rows` and `elapsed` fields: every query when `EnableQueryLogging` is on, otherwise only slow queries and errors. "Record not found" is not logged.
 
 #### Transactions
 

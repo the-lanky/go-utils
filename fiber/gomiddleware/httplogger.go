@@ -3,10 +3,10 @@ package gomiddleware
 import (
 	"time"
 
-	"github.com/the-lanky/go-utils/v2/gologger"
+	"github.com/the-lanky/go-utils/v3/gologger"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 )
 
 // HttpRequestLog is a struct that represents the request log.
@@ -31,14 +31,16 @@ type HttpResponseLog struct {
 	Time    time.Time `json:"time"`
 }
 
-// HttpLogger is a function that returns a fiber.Handler.
-// It is used to return a fiber.Handler.
-func HttpLogger(log *logrus.Logger) fiber.Handler {
+// HttpLogger logs every request and its response. Sensitive headers, query
+// parameters and JSON body keys are masked and bodies are cut; opts add to
+// those defaults (see gologger.HTTPOption).
+func HttpLogger(log *zap.Logger, opts ...gologger.HTTPOption) fiber.Handler {
 	if log == nil {
 		log = gologger.NewLogger(
 			gologger.SetServiceName("HttpLogger"),
 		)
 	}
+	log = log.Named("HttpLogger")
 
 	fn := func(c fiber.Ctx) error {
 		gologger.CreateLogger(
@@ -48,6 +50,7 @@ func HttpLogger(log *logrus.Logger) fiber.Handler {
 			nil,
 			nil,
 			nil,
+			opts...,
 		)
 		resErr := c.Next()
 		gologger.CreateLogger(
@@ -57,6 +60,7 @@ func HttpLogger(log *logrus.Logger) fiber.Handler {
 			nil,
 			nil,
 			nil,
+			opts...,
 		)
 		return resErr
 	}

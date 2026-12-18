@@ -1,12 +1,10 @@
 package gologger
 
 import (
-	"bytes"
-	"encoding/json"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 )
 
 // HttpLogger is the struct that will be used to log http request
@@ -42,15 +40,26 @@ type HttpErrorLogger struct {
 	Time         time.Time `json:"time"`
 }
 
-// CreateLogger is the function that will be used to create a logger
+// CreateLogger logs one HTTP request, response or error. The record goes in
+// the "http" field; the message is "http request", "http response" or
+// "http error". The entry also carries the fields stored in c.Context(),
+// such as requestId.
+//
+// Sensitive headers, query parameters and JSON body keys are masked and
+// bodies are cut to 4096 bytes; opts add to those defaults.
 func CreateLogger(
 	c fiber.Ctx,
 	logType string,
-	log *logrus.Logger,
+	log *zap.Logger,
 	httpError any,
 	errorMessage any,
 	errorStack any,
+	opts ...HTTPOption,
 ) {
+	cfg := newHTTPLogConfig(opts)
+	// The caller would always be this function, so leave it out.
+	log = FromContext(c.Context(), log).WithOptions(zap.WithCaller(false))
+
 	var (
 		host    string
 		path    string
@@ -65,7 +74,7 @@ func CreateLogger(
 	ip = c.IP()
 	req := c.Request()
 	method = c.Method()
-	headers = c.GetReqHeaders()
+	headers = cfg.redactHeaders(c.GetReqHeaders())
 	host = string(req.Host())
 	path = string(req.URI().Path())
 	reqIdVal := c.Locals(fiber.HeaderXRequestID)
@@ -74,17 +83,14 @@ func CreateLogger(
 		reqId = s
 	}
 
-	if req.URI().QueryString() != nil {
-		_q := string(req.URI().QueryString())
+	fullPath := string(req.URI().Scheme()) + "://" + host + path
+	if qs := req.URI().QueryString(); len(qs) > 0 {
+		_q := cfg.redactQuery(string(qs))
 		query = &_q
+		fullPath += "?" + _q
 	}
 
-	if req.Body() != nil {
-		_b := string(req.Body())
-		if len(_b) > 0 {
-			body = &_b
-		}
-	}
+	body = cfg.body(req.Body())
 
 	_log := HttpLogger{
 		LogType:     "request",
@@ -92,7 +98,7 @@ func CreateLogger(
 		Path:        path,
 		IP:          ip,
 		Query:       query,
-		FullPath:    req.URI().String(),
+		FullPath:    fullPath,
 		RequestBody: body,
 		Method:      method,
 		RequestID:   reqId,
@@ -102,17 +108,9 @@ func CreateLogger(
 
 	switch logType {
 	case "request":
-		buffLog := buildBuffer(_log)
-		log.Info(buffLog)
+		log.Info("http request", zap.Any("http", _log))
 	case "response":
-		_res := c.Response()
-		_resB := _res.Body()
-		if _resB != nil {
-			_bb := string(_resB)
-			if len(_bb) > 0 {
-				resBody = &_bb
-			}
-		}
+		resBody = cfg.body(c.Response().Body())
 		_resLog := HttpResponseLogger{
 			HttpLogger:   _log,
 			Status:       c.Response().StatusCode(),
@@ -120,8 +118,7 @@ func CreateLogger(
 			Time:         time.Now(),
 		}
 		_resLog.LogType = "response"
-		buffLog := buildBuffer(_resLog)
-		log.Info(buffLog)
+		log.Info("http response", zap.Any("http", _resLog))
 	case "error":
 		_resLog := HttpErrorLogger{
 			HttpLogger:   _log,
@@ -132,19 +129,8 @@ func CreateLogger(
 			Time:         time.Now(),
 		}
 		_resLog.LogType = "error"
-		buffLog := buildBuffer(_resLog)
-		log.Error(buffLog)
+		log.Error("http error", zap.Any("http", _resLog))
 	default:
-		buffLog := buildBuffer(_log)
-		log.Info(buffLog)
+		log.Info("http request", zap.Any("http", _log))
 	}
-}
-
-// buildBuffer is the function that will be used to build a buffer
-func buildBuffer(log any) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.Encode(log)
-	return buf.String()
 }

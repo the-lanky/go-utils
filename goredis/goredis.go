@@ -15,10 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/the-lanky/go-utils/v2/gologger"
+	"github.com/the-lanky/go-utils/v3/gologger"
 
 	"github.com/redis/go-redis/v9"
-	"github.com/sirupsen/logrus"
+	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -132,20 +132,21 @@ func WithRedisOptions(fn func(*redis.UniversalOptions)) Option {
 type rds struct {
 	rdb    redis.UniversalClient
 	conf   GoRedisConfig
-	log    *logrus.Logger
+	log    *zap.Logger
 	debug  bool
 	prefix string
 	flight singleflight.Group
 }
 
 // Open connects and pings Redis, returning an error instead of exiting.
-func Open(ctx context.Context, conf GoRedisConfig, log *logrus.Logger, opts ...Option) (GoRedis, error) {
+func Open(ctx context.Context, conf GoRedisConfig, log *zap.Logger, opts ...Option) (GoRedis, error) {
 	if log == nil {
 		log = gologger.NewLogger(
 			gologger.SetIsProduction(true),
 			gologger.SetServiceName("GoRedis"),
 		)
 	}
+	log = log.Named("GoRedis")
 	var s settings
 	for _, o := range opts {
 		o(&s)
@@ -165,7 +166,7 @@ func Open(ctx context.Context, conf GoRedisConfig, log *logrus.Logger, opts ...O
 		_ = client.Close()
 		return nil, fmt.Errorf("goredis: connect %s: %w", target, err)
 	}
-	log.Infof("[GoRedis] Connected to Redis %s", target)
+	log.Info("connected to redis", zap.String("target", target))
 
 	return &rds{
 		rdb:    client,
@@ -177,7 +178,7 @@ func Open(ctx context.Context, conf GoRedisConfig, log *logrus.Logger, opts ...O
 }
 
 // New is Open with a 5 second timeout that stops the program on failure.
-func New(conf GoRedisConfig, log *logrus.Logger, withDebug bool) GoRedis {
+func New(conf GoRedisConfig, log *zap.Logger, withDebug bool) GoRedis {
 	if log == nil {
 		log = gologger.NewLogger(
 			gologger.SetIsProduction(true),
@@ -188,7 +189,7 @@ func New(conf GoRedisConfig, log *logrus.Logger, withDebug bool) GoRedis {
 	defer cancel()
 	r, err := Open(ctx, conf, log, WithDebug(withDebug))
 	if err != nil {
-		log.Fatalf("[GoRedis] %v", err)
+		log.Named("GoRedis").Fatal("redis connect failed", zap.Error(err))
 	}
 	return r
 }
@@ -276,9 +277,16 @@ func (r *rds) Ping(ctx context.Context) error { return r.rdb.Ping(ctx).Err() }
 
 func (r *rds) Close() error { return r.rdb.Close() }
 
-func (r *rds) debugf(format string, args ...any) {
+// logger returns the client's logger with the fields stored in ctx, such as
+// the request ID added by gomiddleware.RequestID.
+func (r *rds) logger(ctx context.Context) *zap.Logger {
+	return gologger.FromContext(ctx, r.log)
+}
+
+// debugOp logs one operation at Debug level when WithDebug is on.
+func (r *rds) debugOp(ctx context.Context, op string, fields ...zap.Field) {
 	if r.debug {
-		r.log.Debugf("[GoRedis] "+format, args...)
+		r.logger(ctx).Debug(op, fields...)
 	}
 }
 
@@ -287,12 +295,12 @@ func (r *rds) Save(ctx context.Context, key string, value any, ttl time.Duration
 	if err != nil {
 		return fmt.Errorf("goredis: encode %s: %w", key, err)
 	}
-	r.debugf("SET %s", r.Key(key))
+	r.debugOp(ctx, "SET", zap.String("key", r.Key(key)))
 	return r.rdb.Set(ctx, r.Key(key), data, ttl).Err()
 }
 
 func (r *rds) Get(ctx context.Context, key string, dest any) error {
-	r.debugf("GET %s", r.Key(key))
+	r.debugOp(ctx, "GET", zap.String("key", r.Key(key)))
 	data, err := r.rdb.Get(ctx, r.Key(key)).Bytes()
 	if errors.Is(err, redis.Nil) {
 		return ErrNotFound
@@ -321,7 +329,7 @@ func (r *rds) Delete(ctx context.Context, keys ...string) error {
 	for i, k := range keys {
 		full[i] = r.Key(k)
 	}
-	r.debugf("DEL %v", full)
+	r.debugOp(ctx, "DEL", zap.Strings("keys", full))
 	if _, ok := r.rdb.(*redis.ClusterClient); ok {
 		return unlinkEach(ctx, r.rdb, full)
 	}
@@ -333,7 +341,7 @@ func (r *rds) DeleteByPattern(ctx context.Context, pattern string, batch int64) 
 		batch = 100
 	}
 	match := r.Key(pattern)
-	r.debugf("SCAN+UNLINK %s", match)
+	r.debugOp(ctx, "SCAN+UNLINK", zap.String("pattern", match))
 	if c, ok := r.rdb.(*redis.ClusterClient); ok {
 		return c.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error {
 			return scanUnlink(ctx, node, match, batch, false)
@@ -382,6 +390,6 @@ func (r *rds) SetNX(ctx context.Context, key string, value any, ttl time.Duratio
 	if err != nil {
 		return false, fmt.Errorf("goredis: encode %s: %w", key, err)
 	}
-	r.debugf("SET NX %s", r.Key(key))
+	r.debugOp(ctx, "SET NX", zap.String("key", r.Key(key)))
 	return r.rdb.SetNX(ctx, r.Key(key), data, ttl).Result()
 }
