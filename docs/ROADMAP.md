@@ -20,7 +20,7 @@ Update this table in the PR that changes it.
 
 ## 1. `goconfig` + `goapp` (merged, PR #10)
 
-Done. See the README sections. In short:
+Done. See the [goconfig guide](../goconfig/README.md) and [goapp guide](../goapp/README.md). In short:
 - `goconfig.Load[T]` reads, each source overriding the one before: `default` tags, then `config.yaml`, then `.env`, then environment variables. Env names are the `mapstructure` path in upper snake case (`db.sslMode` reads `DB_SSL_MODE`), with an optional prefix. Fields tagged `required:"true"` are reported together in one `MissingError`.
 - `goapp.New` gives a Fiber app with recover, `/healthz`, `/readyz`, RequestID and HttpLogger. On top of that come `Register`, `Background`, `OnStart` and `OnShutdown`.
 - Graceful shutdown runs in this order: readiness turns 503, then an optional delay, then HTTP drains, then workers stop, then hooks run, then resources close in reverse. Everything after the delay shares one timeout.

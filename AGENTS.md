@@ -32,6 +32,6 @@ go build ./... && go vet ./... && go test -race ./...
 ```
 
 - New code needs unit tests. For a bug fix, add a test that fails without the fix.
-- Integration tests skip unless their database is configured (see "Development" in README.md).
-- Add or update the package's README section, and check that its code examples compile.
+- Integration tests skip unless their database is configured (see [Development](docs/DEVELOPMENT.md)).
+- Add or update the README in the package directory, and check that its code examples compile.
 - Commit messages follow Conventional Commits (`feat(pkg): ...`, `fix: ...`, `docs: ...`).

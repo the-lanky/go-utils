@@ -1,0 +1,26 @@
+# Upgrading go-utils
+
+## Upgrading from v2
+
+v3 replaces logrus with [zap](https://github.com/uber-go/zap). Change imports from `.../go-utils/v2/...` to `.../go-utils/v3/...`, then check these changes:
+
+- **Logger type**: every constructor, `gologger.New`/`NewLogger`, `gologger.Logger` and `RateLimitConfig.Log` use `*zap.Logger` instead of `*logrus.Logger`. In tests, pass `zap.NewNop()` instead of a logrus logger writing to `io.Discard`.
+- **Structured messages**: package logs are short messages with typed fields (`stream`, `key`, `queue`, `error`, …) plus a `component` field (`GoRedis`, `GoRabbit`, …), instead of `[GoRedis] ...` text. Update any log searches or alerts that match the old text.
+- **HTTP logs**: `HttpLogger` and the error handler log `http request`, `http response` or `http error` with the record in an `http` field, instead of one JSON string in `@message`. Sensitive headers, query parameters and JSON body keys are now masked and bodies are cut to 4 KB (see [gologger](../gologger/README.md)).
+- **Production stdout is JSON**: with `SetIsProduction(true)` stdout gets JSON lines instead of coloured text.
+- **Daily log files**: the file switches to a new `app-YYYY-MM-DD.log` at midnight, instead of keeping the start date, and dated files older than 28 days are deleted.
+- **Request ID**: `RequestID()` also puts `requestId` in `c.Context()`. Pass `c.Context()` to this module's packages and their logs carry it.
+- **Removed**: `gologger.SetPrettyPrint` (zap's JSON encoder writes one line per entry) and the exported `gologger.LogFileHook`.
+- **Stack traces**: Error-level entries and above include a `stacktrace`.
+- **Flush on exit**: call `defer log.Sync()` in `main`.
+
+## Upgrading from v1
+
+Change imports from `github.com/the-lanky/go-utils/...` to `github.com/the-lanky/go-utils/v3/...`, then check these changes and the v2 changes above:
+
+- **Encrypted format** (`gorabbit`, `goencrypt`): each message now carries a random IV in front of the ciphertext. Data and messages encrypted with v1 can't be decrypted by v2 or later, so upgrade every publisher and consumer together.
+- **Secret length**: secrets must be exactly 16, 24 or 32 bytes; any other length stops the program at startup. An empty `gorabbit` secret now turns encryption off instead of crashing.
+- **S3 bucket name**: `ProjectName` and the bucket argument are joined with `-` (`myproject-images`, not `myprojectimages`).
+- **Errors**: Fiber's own errors (404 unknown route, 401, …) now keep their status instead of becoming 500.
+- **Logging**: Postgres production query logging is at Warn level; packages given a nil logger no longer replace `gologger.Logger`.
+- **Startup checks**: `goredis.New` stops the program if Redis is unreachable.
