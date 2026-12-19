@@ -1,5 +1,18 @@
 # Upgrading go-utils
 
+## Fiber v3 stable (v3.x)
+
+go-utils now requires a stable Fiber v3 release (v3.8 or later) instead of
+v3.0.0-beta.4. This was done for security fixes in Fiber, pgx, amqp091-go,
+the AWS SDK and their dependencies. When you upgrade go-utils, Go also
+raises your service's own Fiber version, so check that your handlers and
+middleware still build against Fiber's stable API.
+
+One behaviour change is visible to clients. Fiber's response for an unknown
+route used to have the message `Cannot GET /path`. It is now just
+`Not Found`, and it still comes with status 404. If a test or client checks
+for the old text, update it.
+
 ## gorabbit reconnect (v3.x)
 
 `gorabbit` clients now reconnect by default. Before, a dropped connection
