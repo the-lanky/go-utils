@@ -17,7 +17,7 @@ func Example() {
 		page := gorequest.Page(c)
 		// Replace these with the current page of results and the full count.
 		orders, total := []string{"A-1", "A-2"}, int64(12)
-		meta := res.CreateMeta(page.Page, page.PerPage, int(total))
+		meta := goresponse.Meta(page.Page, page.PerPage, total)
 		return res.Jsonify(c, fiber.StatusOK, "OK", orders, meta)
 	})
 

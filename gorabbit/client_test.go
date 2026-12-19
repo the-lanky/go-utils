@@ -83,7 +83,7 @@ func TestRabbitIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	ch := r.Channel()
-	if err := ch.ExchangeDeclare(exchange, "topic", true, false, false, false, nil); err != nil {
+	if err := ch.ExchangeDeclare(defaultExchange, "topic", true, false, false, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	queue, err := ch.QueueDeclare("go-utils-test-"+uuid.NewString(), true, false, false, false, nil)
@@ -154,5 +154,96 @@ func TestRabbitIntegration(t *testing.T) {
 	}
 	if err := r.Ping(ctx); !errors.Is(err, amqp091.ErrClosed) {
 		t.Fatalf("ping after Close returned %v", err)
+	}
+}
+
+func TestOpenRejectsEmptyExchange(t *testing.T) {
+	_, err := Open(context.Background(), GoRabbitConfiguration{}, zap.NewNop(),
+		WithExchange(" "),
+		WithAMQPConfig(func(conf *amqp091.Config) {
+			conf.Dial = func(_, _ string) (net.Conn, error) {
+				t.Error("Open dialed despite an empty exchange")
+				return nil, errors.New("unexpected dial")
+			}
+		}))
+	if err == nil || err.Error() != "gorabbit: exchange name is required" {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestWithExchange(t *testing.T) {
+	s := settings{exchange: defaultExchange}
+	WithExchange("orders")(&s)
+	if s.exchange != "orders" {
+		t.Fatalf("exchange = %q", s.exchange)
+	}
+}
+
+func TestRabbitCustomExchangeIntegration(t *testing.T) {
+	dsn := os.Getenv("GORABBIT_TEST_URL")
+	if dsn == "" {
+		t.Skip("GORABBIT_TEST_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	name := "go-utils-test-" + uuid.NewString()
+	r, err := Open(ctx, GoRabbitConfiguration{}, zap.NewNop(), WithURL(dsn), WithExchange(name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	ch := r.Channel()
+	defer ch.ExchangeDelete(name, false, false)
+	queue := name + "-queue"
+	defer ch.QueueDelete(queue, false, false, false)
+
+	workerCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan error, 1)
+	received := make(chan string, 1)
+	go func() {
+		done <- r.Consume(workerCtx, GoRabbitConsumerMessages{
+			queue: {"exchange.test": {Consume: func(msg amqp091.Delivery) error {
+				received <- msg.Exchange + " " + string(msg.Body)
+				return nil
+			}}},
+		})
+	}()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	// Inspecting a queue that doesn't exist yet closes the channel, so use a
+	// throwaway channel for each attempt.
+	subscribed := func() bool {
+		probe, err := r.Connection().Channel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer probe.Close()
+		state, err := probe.QueueInspect(queue)
+		return err == nil && state.Consumers == 1
+	}
+	for !subscribed() {
+		select {
+		case err := <-done:
+			t.Fatalf("consumer stopped before subscribing: %v", err)
+		case <-ctx.Done():
+			t.Fatal("consumer did not subscribe")
+		case <-ticker.C:
+		}
+	}
+	if err := r.Publish(ctx, GoRabbitPublisherOption{Topic: "exchange.test", Message: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-received:
+		if want := name + ` "hi"`; got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	case <-ctx.Done():
+		t.Fatal("message was not delivered on the custom exchange")
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

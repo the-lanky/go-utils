@@ -19,14 +19,14 @@ func Example() {
 
 	rbt, err := gorabbit.Open(ctx, gorabbit.GoRabbitConfiguration{
 		Host: "localhost", Port: "5672", User: "guest", Password: "guest",
-	}, app.Logger())
+	}, app.Logger(), gorabbit.WithExchange("orders"))
 	if err != nil {
 		panic(err)
 	}
 	app.Register("rabbitmq", rbt)
 
 	// Queue "orders-service" receives topic "order.created" from the
-	// exchange named "exchange".
+	// "orders" exchange.
 	app.Background("orders", func(ctx context.Context) error {
 		return rbt.Consume(ctx, gorabbit.GoRabbitConsumerMessages{
 			"orders-service": {
