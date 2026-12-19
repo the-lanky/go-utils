@@ -89,6 +89,8 @@ func main() {
 | [`fiber/gorequest`](#gorequest) | Request binding, Ozzo validation, pagination and sort parsing |
 | [`fiber/goresponse`](#fiber-middleware-errors-and-responses) | `{message, data, meta}` JSON envelope with pagination |
 | [`db/gopostgres`](#gopostgres) | GORM Postgres with retries, health check, context transactions, named connections |
+| [`db/gorepo`](#gorepo) | Generic GORM repositories with transaction-aware CRUD and pagination |
+| [`db/gomigrate`](#gomigrate) | Embedded Postgres migrations, environment-specific seeds, and CLI commands |
 | [`goredis`](#goredis) | Cache, cache-aside, locks, rate limiting, idempotency, Pub/Sub, Streams |
 | [`gorabbit`](#gorabbit) | Topic publish/consume with optional AES encryption |
 | [`goencrypt`](#goencrypt) | AES encrypt/decrypt of JSON values |
@@ -408,6 +410,101 @@ tr, err := gopostgres.Transaction("reporting")
 
 Transactions in ctx are kept per database, so `Conn(ctx, reportingDB)` never returns the orders database's transaction. The older `SetupPostgreConnection`, `SetupPostgreTransaction`, `GetPostgre*` and `GoTransaction` still work but are deprecated.
 
+### gorepo
+
+`gorepo.New[Model](db)` builds a repository for a GORM model struct. It provides
+`Find`, `First`, `List`, `Paginate`, `Create`, `Update`, `Updates`, `Delete`,
+`Exists`, and `Count`. Methods join the transaction carried by
+`gopostgres.NewGoPostgresTransaction(db).Run(ctx, fn)`. Embed the repository to
+add model-specific methods and use `repo.DB(ctx)` for custom GORM queries.
+
+```go
+package orders
+
+import (
+    "context"
+
+    "github.com/the-lanky/go-utils/v3/db/gorepo"
+    "github.com/the-lanky/go-utils/v3/fiber/gorequest"
+    "gorm.io/gorm"
+)
+
+type Order struct {
+    ID     uint
+    Name   string
+    Active bool
+}
+
+func listActive(ctx context.Context, db *gorm.DB, page gorequest.PageQuery) ([]Order, int64, error) {
+    repo := gorepo.New[Order](db)
+    return repo.Paginate(ctx, page,
+        gorepo.Where("active = ?", true),
+        gorepo.OrderBy(page.Sort, map[string]string{"name": "name"}),
+    )
+}
+```
+
+`Paginate` returns the total before applying the page limit and offset. Use
+`OrderBy` to map public sort keys to database columns. Missing rows match both
+`gorepo.ErrNotFound` and `gorm.ErrRecordNotFound` with `errors.Is`. `Update`
+writes nonzero fields and requires the model's primary key. Use `Updates` with
+a map to write zero values.
+
+### gomigrate
+
+Keep SQL migration pairs under `migrations/` and optional seed pairs under
+`seeds/<env>/`. Use UTC timestamp filenames such as
+`20261219093000_create_orders.up.sql` and
+`20261219093000_create_orders.down.sql`. Embed the directories in the service
+binary and pass the filesystem and `pg.SQL()` to `gomigrate.New`.
+
+```go
+package main
+
+import (
+    "context"
+    "embed"
+
+    "github.com/the-lanky/go-utils/v3/db/gomigrate"
+    "github.com/the-lanky/go-utils/v3/db/gopostgres"
+    "github.com/the-lanky/go-utils/v3/goapp"
+)
+
+//go:embed migrations seeds
+var migrations embed.FS
+
+func run(ctx context.Context, app *goapp.App, pg gopostgres.GoPostgres, env string, args []string) error {
+    m, err := gomigrate.New(pg.SQL(), migrations, nil, gomigrate.WithSeedEnv(env))
+    if err != nil {
+        return err
+    }
+    if len(args) > 0 && args[0] == "migrate" {
+        return gomigrate.RunCLI(ctx, m, args[1:])
+    }
+    app.OnStart(m.Up)
+    return app.RunContext(ctx)
+}
+```
+
+For production, run `./app migrate up` as a deployment job or init container.
+The CLI supports `up [n]`, `down [n]`, `down all --yes`, `to <version>`,
+`status`, `version`, `force <version>`, `seed`, and `seed status`.
+`create <name> [--seed]` writes an empty timestamped pair in the configured
+directory on disk. Rebuild the service to include new files.
+
+Postgres advisory locks serialize migrations that use the same version
+table. `WithLockTimeout` controls lock waits. Cancelling the context asks
+golang-migrate to stop between files and lets the current SQL file finish.
+For a dirty version, inspect and repair the database before using `force` to
+record the version the schema actually matches. Wrap multi-statement files in
+`BEGIN` and `COMMIT` where supported. Operations such as
+`CREATE INDEX CONCURRENTLY` require a file without an explicit transaction.
+
+Seed scripts should be idempotent, for example by using
+`ON CONFLICT DO NOTHING`. Each seed history uses a separate table from schema
+migrations. Choose one seed environment per database or give each
+environment a distinct version table with `WithSeedTable`.
+
 ### goredis
 
 Requires Redis 6.2 or newer. Every helper below adds `KeyPrefix` to the keys, channels and streams you pass in.
@@ -610,5 +707,5 @@ docker run --rm -d -p 56379:6379 redis:7
 GOREDIS_TEST_URL=redis://localhost:56379/0 go test -race ./goredis/
 
 docker run --rm -d -p 55432:5432 -e POSTGRES_PASSWORD='p@ss word' postgres:16
-GOPOSTGRES_TEST_URL='postgres://postgres:p%40ss%20word@localhost:55432/postgres?sslmode=disable' go test -race ./db/gopostgres/
+GOPOSTGRES_TEST_URL='postgres://postgres:p%40ss%20word@localhost:55432/postgres?sslmode=disable' go test -race ./db/...
 ```

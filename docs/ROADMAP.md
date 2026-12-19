@@ -10,7 +10,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 |---|---|---|
 | 1 | `goconfig` + `goapp` | **Done**: merged in PR #10 |
 | 2 | `fiber/gorequest` (validation + request helpers) | **Implemented** |
-| 3 | `db/gorepo` + `db/gomigrate` | Planned (needs 2) |
+| 3 | `db/gorepo` + `db/gomigrate` | **Implemented** |
 | 4 | `fiber/goauth` + `gohttp` | Planned |
 | 5 | Bring gorabbit, gominio, gos3, gomail into line | Planned (needs 1) |
 
@@ -35,7 +35,7 @@ Done. See the README sections. In short:
 - **Decided:** HTTP 422 `data` uses nested objects and arrays that mirror the request body (`{"email":"...","items":[{"qty":"..."}]}`). Valid array elements use `null` placeholders to preserve indices.
 - Tests: Fiber `app.Test` cases for an invalid body (422 with field errors), malformed JSON (400), and page defaults, the cap and the sort allowlist.
 
-## 3. `db/gorepo` + `db/gomigrate`
+## 3. `db/gorepo` + `db/gomigrate` (implemented)
 
 **gorepo**
 - `gorepo.New[T](db *gorm.DB) *Repository[T]` provides `Find(ctx, id)`, `First`, `List`, `Paginate(ctx, PageQuery, scopes...) ([]T, int64, error)`, `Create`, `Update`, `Updates(ctx, id, map)`, `Delete`, `Exists` and `Count`.
@@ -45,7 +45,7 @@ Done. See the README sections. In short:
 - To extend it, embed `Repository[T]` in your own repository struct.
 
 **gomigrate.** Decided: **golang-migrate v4** (not goose), with **timestamp** file names and **separate seeds**, runnable **both** as a CLI command and at startup.
-- Uses `source/iofs` for embedded files and the `database/pgx/v5` driver through `WithInstance(pg.SQL())`.
+- Uses `source/iofs` for embedded files and the `database/pgx/v5` driver through `WithInstance`, with a dedicated pool configured from `pg.SQL()`. The service retains ownership of its pool.
 - Files live in the service repo, embedded into the binary:
   - `migrations/<UTC timestamp>_<name>.up.sql` and `.down.sql`
   - `seeds/<env>/...`
@@ -55,14 +55,14 @@ Done. See the README sections. In short:
   - A zap adapter logs each migration.
 - With several replicas, the pgx driver takes a Postgres advisory lock, so only one runs the migrations.
 - Dirty state: `Up` returns `*DirtyError{Version}`, which tells the user to fix the file and run `migrate force <v>`. The README should recommend wrapping a file with several statements in `BEGIN; ... COMMIT;`, except for things like `CREATE INDEX CONCURRENTLY`.
-- Seeds are a second migrate instance with their own table (`schema_seeds`) and a folder per environment. Seed SQL should be idempotent (`ON CONFLICT DO NOTHING`).
+- Seeds have their own version table (`schema_seeds`) and a folder per environment. Use `WithSeedEnv` to select the CLI environment. Seed SQL should be idempotent (`ON CONFLICT DO NOTHING`).
 - `gomigrate.RunCLI(ctx, m, args)` supports:
   - `up [n]`
   - `down [n]` (default 1; `down all` needs `--yes`)
   - `to <v>`, `status`, `version`, `force <v>`
   - `seed`, `seed status`
   - `create <name> [--seed]`, which writes an empty timestamped up/down pair on disk
-- Running at startup: goapp `OnStart` or a `WithMigrations(m, AlsoSeed())` helper. In production, run `./app migrate up` as a Kubernetes Job or initContainer instead.
+- Running at startup uses goapp `OnStart`. In production, run `./app migrate up` as a Kubernetes Job or initContainer.
 - Limitation: no Go-code migrations.
 - Tests: integration tests against Postgres with an `fstest.MapFS`, skipped when Postgres isn't available. They cover up, status and down, no-change, dirty state and force recovery, concurrent `Up` (each migration applied once), seeds in their own table, and CLI parsing and `create`.
 
