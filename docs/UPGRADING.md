@@ -1,19 +1,38 @@
 # Upgrading go-utils
 
-## Fiber v3 stable (v3.x)
+## Upgrading from v2
 
-go-utils now requires a stable Fiber v3 release (v3.8 or later) instead of
-v3.0.0-beta.4. This was done for security fixes in Fiber, pgx, amqp091-go,
-the AWS SDK and their dependencies. When you upgrade go-utils, Go also
-raises your service's own Fiber version, so check that your handlers and
-middleware still build against Fiber's stable API.
+Change imports from `.../go-utils/v2/...` to `.../go-utils/v3/...`, then
+check the changes below.
 
-One behaviour change is visible to clients. Fiber's response for an unknown
-route used to have the message `Cannot GET /path`. It is now just
-`Not Found`, and it still comes with status 404. If a test or client checks
-for the old text, update it.
+### Requirements
 
-## gorabbit reconnect (v3.x)
+- **Go 1.27** or later.
+- **Stable Fiber v3** (v3.8 or later) instead of v3.0.0-beta.4. When you
+  upgrade go-utils, Go also raises your service's own Fiber version, so check
+  that your handlers and middleware still build against Fiber's stable API.
+
+### Logging: zap replaces logrus
+
+v3 replaces logrus with [zap](https://github.com/uber-go/zap).
+
+- **Logger type**: every constructor, `gologger.New`/`NewLogger`, `gologger.Logger` and `RateLimitConfig.Log` use `*zap.Logger` instead of `*logrus.Logger`. In tests, pass `zap.NewNop()` instead of a logrus logger writing to `io.Discard`.
+- **Structured messages**: package logs are short messages with typed fields (`stream`, `key`, `queue`, `error`, …) plus a `component` field (`GoRedis`, `GoRabbit`, …), instead of `[GoRedis] ...` text. Update any log searches or alerts that match the old text.
+- **HTTP logs**: `HttpLogger` and the error handler log `http request`, `http response` or `http error` with the record in an `http` field, instead of one JSON string in `@message`. Sensitive headers, query parameters and JSON body keys are now masked and bodies are cut to 4 KB (see [gologger](../gologger/README.md)).
+- **Production stdout is JSON**: with `SetIsProduction(true)` stdout gets JSON lines instead of coloured text.
+- **Daily log files**: the file switches to a new `app-YYYY-MM-DD.log` at midnight, instead of keeping the start date, and dated files older than 28 days are deleted.
+- **Request ID**: `RequestID()` also puts `requestId` in `c.Context()`. Pass `c.Context()` to this module's packages and their logs carry it.
+- **Removed**: `gologger.SetPrettyPrint` (zap's JSON encoder writes one line per entry) and the exported `gologger.LogFileHook`.
+- **Stack traces**: Error-level entries and above include a `stacktrace`.
+- **Flush on exit**: call `defer log.Sync()` in `main`.
+
+### Unknown routes return `Not Found`
+
+Fiber's response for an unknown route used to have the message
+`Cannot GET /path`. It is now just `Not Found`, and it still comes with
+status 404. If a test or client checks for the old text, update it.
+
+### gorabbit reconnects by default
 
 `gorabbit` clients now reconnect by default. Before, a dropped connection
 made `Consume` return an error, which stopped a `goapp.Background` worker
@@ -40,20 +59,6 @@ your own pace; the old one stays until a major version.
 | gos3 | `InitGoS3`, `GoS3Client` | `Open` and keep the `*Client` |
 | gomail | `Init`, `NewEmail`, `SendMailOption.LoadTemplate`, `SendMail` | `Open`, `Message`, `Mailer.RenderTemplate`, `Mailer.Send` |
 | gorabbit | `New`, `GoRabbit`, `Listen` | `Open`, `*Client`, `Consume` in a `goapp.Background` worker |
-
-## Upgrading from v2
-
-v3 replaces logrus with [zap](https://github.com/uber-go/zap). Change imports from `.../go-utils/v2/...` to `.../go-utils/v3/...`, then check these changes:
-
-- **Logger type**: every constructor, `gologger.New`/`NewLogger`, `gologger.Logger` and `RateLimitConfig.Log` use `*zap.Logger` instead of `*logrus.Logger`. In tests, pass `zap.NewNop()` instead of a logrus logger writing to `io.Discard`.
-- **Structured messages**: package logs are short messages with typed fields (`stream`, `key`, `queue`, `error`, …) plus a `component` field (`GoRedis`, `GoRabbit`, …), instead of `[GoRedis] ...` text. Update any log searches or alerts that match the old text.
-- **HTTP logs**: `HttpLogger` and the error handler log `http request`, `http response` or `http error` with the record in an `http` field, instead of one JSON string in `@message`. Sensitive headers, query parameters and JSON body keys are now masked and bodies are cut to 4 KB (see [gologger](../gologger/README.md)).
-- **Production stdout is JSON**: with `SetIsProduction(true)` stdout gets JSON lines instead of coloured text.
-- **Daily log files**: the file switches to a new `app-YYYY-MM-DD.log` at midnight, instead of keeping the start date, and dated files older than 28 days are deleted.
-- **Request ID**: `RequestID()` also puts `requestId` in `c.Context()`. Pass `c.Context()` to this module's packages and their logs carry it.
-- **Removed**: `gologger.SetPrettyPrint` (zap's JSON encoder writes one line per entry) and the exported `gologger.LogFileHook`.
-- **Stack traces**: Error-level entries and above include a `stacktrace`.
-- **Flush on exit**: call `defer log.Sync()` in `main`.
 
 ## Upgrading from v1
 
