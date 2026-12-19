@@ -7,6 +7,22 @@ import (
 )
 
 type fieldsKey struct{}
+type requestIDKey struct{}
+
+// WithRequestID adds an outbound request ID and a requestId log field to ctx.
+func WithRequestID(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, requestIDKey{}, id)
+	return WithFields(ctx, zap.String("requestId", id))
+}
+
+// RequestID returns the request ID stored by WithRequestID.
+func RequestID(ctx context.Context) string {
+	id, _ := ctx.Value(requestIDKey{}).(string)
+	return id
+}
 
 // WithFields returns a copy of ctx that carries fields, added to any it
 // already carries. Loggers taken from the context with FromContext or Ctx

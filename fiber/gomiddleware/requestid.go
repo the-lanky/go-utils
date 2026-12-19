@@ -1,11 +1,12 @@
 package gomiddleware
 
 import (
+	"strings"
+
 	"github.com/the-lanky/go-utils/v3/gologger"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
-	"go.uber.org/zap"
 )
 
 // XRequestID is a constant that represents the request id header.
@@ -18,13 +19,13 @@ const XRequestID string = "X-Request-ID"
 // packages of this module given that context, log the request ID.
 func RequestID() fiber.Handler {
 	fn := func(c fiber.Ctx) error {
-		rqId := c.Get(XRequestID, "")
+		rqId := strings.Clone(c.Get(XRequestID, ""))
 		if len(rqId) == 0 {
 			rqId = uuid.New().String()
 		}
 		c.Locals(XRequestID, rqId)
 		c.Set(XRequestID, rqId)
-		c.SetContext(gologger.WithFields(c.Context(), zap.String("requestId", rqId)))
+		c.SetContext(gologger.WithRequestID(c.Context(), rqId))
 		return c.Next()
 	}
 	return fn
