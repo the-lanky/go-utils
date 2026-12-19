@@ -1,17 +1,46 @@
-# go-utils
+<div align="center">
 
-![Latest version](https://img.shields.io/github/v/tag/the-lanky/go-utils?label=version)
+<img src="docs/assets/logo.svg" alt="go-utils" height="96">
+
+<h3>Helpers for Fiber v3 services</h3>
+
+<p>Config, lifecycle, HTTP, data and messaging helpers that stay out of your way.</p>
+
+[![Latest version](https://img.shields.io/github/v/tag/the-lanky/go-utils?label=version&color=00ADD8)](https://github.com/the-lanky/go-utils/tags)
 [![Go Reference](https://pkg.go.dev/badge/github.com/the-lanky/go-utils/v3.svg)](https://pkg.go.dev/github.com/the-lanky/go-utils/v3)
+[![Go version](https://img.shields.io/badge/go-1.27%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/dl/)
+[![Go Report Card](https://goreportcard.com/badge/github.com/the-lanky/go-utils/v3)](https://goreportcard.com/report/github.com/the-lanky/go-utils/v3)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-go-utils is a collection of Go helpers for building services with
-[Fiber v3](https://github.com/gofiber/fiber). Use the packages you need for
-configuration, service lifecycle, HTTP APIs, logging, and infrastructure clients.
+[Quick start](#quick-start) · [Packages](#packages) · [Documentation](#documentation) · [Roadmap](docs/ROADMAP.md)
 
-Requires Go 1.27 or newer.
+</div>
+
+---
+
+## Why go-utils
+
+- **Helpers, not a framework.** Use one package or all of them. Every default
+  can be changed or turned off, and the underlying object (`*fiber.App`,
+  `*gorm.DB`, the Redis client, `*http.Client`) is always one call away.
+- **A service in about 30 lines.** Config, logging, databases, probes and
+  shutdown are wired for you; `main` only adds routes.
+- **Production behaviour by default.** `/healthz` and `/readyz`, graceful
+  SIGTERM draining, panic recovery and redacted request logs.
+- **Request IDs end to end.** One `requestId` flows from the incoming request
+  through Postgres, Redis, RabbitMQ, S3 and outbound HTTP logs.
+- **Configuration from the environment.** Typed structs filled from defaults,
+  YAML, `.env` and environment variables, with every missing field reported at once.
+- **Examples that compile.** Every README example also lives in an
+  `example_test.go`, so `go test` catches docs that drift from the API.
+
+## Install
 
 ```sh
 go get github.com/the-lanky/go-utils/v3
 ```
+
+Requires Go 1.27 or newer.
 
 ## Quick start
 
@@ -71,34 +100,63 @@ func main() {
 }
 ```
 
+What you get from those lines:
+
+- `GET /healthz` for liveness and `GET /readyz`, which pings Postgres and Redis
+- graceful shutdown on SIGTERM: readiness fails, in-flight requests drain,
+  the worker stops, then connections close
+- structured JSON logs in production, each with the request's `requestId`
+- consistent JSON error responses and panic recovery
+
 ## Packages
 
-| Package | Purpose |
+Each package has its own guide. Pick only the ones you need.
+
+### Bootstrap
+
+| Package | What it does |
 |---|---|
-| [`goconfig`](goconfig/README.md) | Load config from defaults, YAML, `.env` and env vars into a struct |
-| [`goapp`](goapp/README.md) | Fiber app with default middleware, health checks, workers and graceful shutdown |
-| [`gologger`](gologger/README.md) | Structured zap logging and rotating JSON files |
-| [`fiber/gomiddleware`](fiber/gomiddleware/README.md) | Request ID, request/response logging, Redis rate limiting |
-| [`fiber/goerror`](fiber/goerror/README.md) | App error codes mapped to HTTP status, Fiber error handler |
+| [`goconfig`](goconfig/README.md) | Load config from defaults, YAML, `.env` and env vars into a typed struct |
+| [`goapp`](goapp/README.md) | Fiber app with default middleware, health probes, workers and graceful shutdown |
+| [`gologger`](gologger/README.md) | Structured zap logging with request context and rotating JSON files |
+
+### HTTP
+
+| Package | What it does |
+|---|---|
+| [`fiber/gomiddleware`](fiber/gomiddleware/README.md) | Request IDs, redacted request/response logs, Redis rate limiting |
+| [`fiber/goerror`](fiber/goerror/README.md) | Application error codes mapped to HTTP status, Fiber error handler |
 | [`fiber/gorequest`](fiber/gorequest/README.md) | Request binding, Ozzo validation, pagination and sort parsing |
-| [`fiber/goauth`](fiber/goauth/README.md) | JWT verification and signing, typed claims, and role checks |
+| [`fiber/goauth`](fiber/goauth/README.md) | JWT verification and signing, typed claims and role checks |
 | [`fiber/goresponse`](fiber/goresponse/README.md) | `{message, data, meta}` JSON envelope with pagination |
-| [`gohttp`](gohttp/README.md) | Outbound HTTP, JSON helpers, request ID forwarding, and retries |
+| [`gohttp`](gohttp/README.md) | Outbound HTTP with JSON helpers, retries and request ID forwarding |
+
+### Data
+
+| Package | What it does |
+|---|---|
 | [`db/gopostgres`](db/gopostgres/README.md) | GORM Postgres with retries, health check, context transactions, named connections |
-| [`db/gorepo`](db/gorepo/README.md) | Generic GORM repositories with transaction-aware CRUD and pagination |
-| [`db/gomigrate`](db/gomigrate/README.md) | Embedded Postgres migrations, environment-specific seeds, and CLI commands |
-| [`goredis`](goredis/README.md) | Cache, cache-aside, locks, rate limiting, idempotency, Pub/Sub, Streams |
-| [`gorabbit`](gorabbit/README.md) | Topic publish/consume with optional AES encryption |
-| [`goencrypt`](goencrypt/README.md) | AES encrypt/decrypt of JSON values |
+| [`db/gorepo`](db/gorepo/README.md) | Generic repositories with transaction-aware CRUD and pagination |
+| [`db/gomigrate`](db/gomigrate/README.md) | Embedded Postgres migrations, per-environment seeds and CLI commands |
+| [`goredis`](goredis/README.md) | Cache, cache-aside, locks, rate limiting, idempotency, Pub/Sub and Streams |
+
+### Messaging and storage
+
+| Package | What it does |
+|---|---|
+| [`gorabbit`](gorabbit/README.md) | RabbitMQ topic publish/consume with optional AES encryption |
 | [`gominio`](gominio/README.md) | MinIO upload and download |
-| [`aws/gos3`](aws/gos3/README.md) | S3 upload, download, and presigned URLs |
+| [`aws/gos3`](aws/gos3/README.md) | S3 upload, download and presigned URLs |
 | [`gomail`](gomail/README.md) | SMTP with HTML templates |
+| [`goencrypt`](goencrypt/README.md) | AES encrypt/decrypt of JSON values |
 
 ## Conventions
 
-- **Helpers, not a framework.** Every package works on its own, every default
-  can be changed or turned off, and the underlying object is always reachable
-  (`app.Fiber()`, `pg.Database()`, `rdb.Client()`, `client.HTTP()`).
+<details>
+<summary>How every package in this module behaves</summary>
+
+<br>
+
 - **Constructors.** `Open(ctx, cfg, log, ...)` returns an error. `New(...)`
   does the same work but stops the program with `log.Fatal`, for startup code.
 - **Lifecycle.** Clients have `Ping(ctx) error` and a `Close` method, so
@@ -110,9 +168,20 @@ func main() {
 - **Configuration.** Config structs carry `mapstructure` tags, so
   [goconfig](goconfig/README.md) or Viper can fill them. A key's environment
   variable is its path in upper snake case: `db.sslMode` is `DB_SSL_MODE`.
+- **Escape hatches.** `app.Fiber()`, `pg.Database()`, `rdb.Client()` and
+  `client.HTTP()` return the underlying objects.
 
-Each package has an `example_test.go` with the examples from its README, so
-they compile with every `go test` and appear on
-[pkg.go.dev](https://pkg.go.dev/github.com/the-lanky/go-utils/v3).
+</details>
 
-[Upgrade guide](docs/UPGRADING.md) · [Development](docs/DEVELOPMENT.md) · [Roadmap](docs/ROADMAP.md)
+## Documentation
+
+| | |
+|---|---|
+| [API reference](https://pkg.go.dev/github.com/the-lanky/go-utils/v3) | Every exported symbol, with runnable examples |
+| [Upgrade guide](docs/UPGRADING.md) | Moving from v1 or v2, and the deprecated v3 APIs |
+| [Development](docs/DEVELOPMENT.md) | Checks before committing and integration tests |
+| [Roadmap](docs/ROADMAP.md) | Planned work, decisions and open questions |
+
+## License
+
+go-utils is released under the [MIT License](LICENSE).
