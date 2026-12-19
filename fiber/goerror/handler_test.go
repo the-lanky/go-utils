@@ -39,7 +39,8 @@ func TestErrorHandler(t *testing.T) {
 		wantMsg    string
 		wantType   string
 	}{
-		{"/no-such-route", http.StatusNotFound, "Cannot GET /no-such-route", "Not Found"},
+		// Fiber v3 stable no longer echoes the method and path in its 404 message.
+		{"/no-such-route", http.StatusNotFound, "Not Found", "Not Found"},
 		{"/unauthorized", http.StatusUnauthorized, "Unauthorized", "Unauthorized"},
 		{"/wrapped", http.StatusBadRequest, "Bad Request", "Bad Request"},
 		{"/app-error", http.StatusNotFound, "Data not found", "Not Found"},
