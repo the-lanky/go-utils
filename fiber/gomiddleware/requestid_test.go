@@ -19,6 +19,9 @@ func TestRequestIDReachesEveryLog(t *testing.T) {
 	app := fiber.New()
 	app.Use(RequestID(), HttpLogger(log))
 	app.Get("/", func(c fiber.Ctx) error {
+		if got := gologger.RequestID(c.Context()); got != "req-42" {
+			t.Errorf("context request ID = %q", got)
+		}
 		gologger.FromContext(c.Context(), log.Named("orders")).Info("handler")
 		return c.SendString("ok")
 	})

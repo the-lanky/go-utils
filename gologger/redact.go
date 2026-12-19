@@ -24,9 +24,7 @@ const (
 	maxRedactParseBytes = 1 << 20
 )
 
-// HTTPOption configures what CreateLogger, gomiddleware.HttpLogger and
-// goerror.NewErrorHandler leave out of HTTP logs. The defaults always apply;
-// options add to them.
+// HTTPOption adds redaction rules to the defaults used by HTTP loggers.
 type HTTPOption func(*httpLogConfig)
 
 type httpLogConfig struct {
@@ -105,7 +103,7 @@ func (c *httpLogConfig) redactHeaders(h map[string][]string) map[string][]string
 func (c *httpLogConfig) redactQuery(raw string) string {
 	values, err := url.ParseQuery(raw)
 	if err != nil {
-		return raw
+		return redacted
 	}
 	changed := false
 	for k, vs := range values {
@@ -120,6 +118,17 @@ func (c *httpLogConfig) redactQuery(raw string) string {
 		return raw
 	}
 	return values.Encode()
+}
+
+// RedactURL returns a URL for logging with sensitive query values masked.
+// User info and fragments are omitted.
+func RedactURL(u *url.URL, opts ...HTTPOption) string {
+	safe := *u
+	safe.User = nil
+	safe.Fragment = ""
+	safe.RawFragment = ""
+	safe.RawQuery = newHTTPLogConfig(opts).redactQuery(u.RawQuery)
+	return safe.String()
 }
 
 // body returns the body to log: sensitive JSON keys masked, then cut to

@@ -11,7 +11,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | 1 | `goconfig` + `goapp` | **Done**: merged in PR #10 |
 | 2 | `fiber/gorequest` (validation + request helpers) | **Implemented** |
 | 3 | `db/gorepo` + `db/gomigrate` | **Implemented** |
-| 4 | `fiber/goauth` + `gohttp` | Planned |
+| 4 | `fiber/goauth` + `gohttp` | **Implemented** |
 | 5 | Bring gorabbit, gominio, gos3, gomail into line | Planned (needs 1) |
 
 Update this table in the PR that changes it.
@@ -66,19 +66,19 @@ Done. See the README sections. In short:
 - Limitation: no Go-code migrations.
 - Tests: integration tests against Postgres with an `fstest.MapFS`, skipped when Postgres isn't available. They cover up, status and down, no-change, dirty state and force recovery, concurrent `Up` (each migration applied once), seeds in their own table, and CLI parsing and `create`.
 
-## 4. `fiber/goauth` + `gohttp`
+## 4. `fiber/goauth` + `gohttp` (implemented)
 
 **goauth** (`golang-jwt/jwt/v5`)
-- `goauth.JWT(cfg)`. The config has `Secret` or `PublicKey`, an `Algorithms` allowlist, `Issuer`, `Audience`, `Leeway`, `TokenLookup` (header, cookie or query) and a `Claims` factory.
+- `goauth.JWT(cfg)` returns a Fiber handler and a configuration error. The config has `Secret` or `PublicKey`, an `Algorithms` allowlist, `Issuer`, `Audience`, `Leeway`, `TokenLookup` (header, cookie or query) and a `Claims` factory. It defaults to a Bearer header and requires expiration unless `AllowMissingExpiration` is set.
 - A bad or missing token returns `fiber.ErrUnauthorized`.
 - `Claims[T](c)` and `ClaimsFrom[T](ctx)` read the claims. The subject is added to the log fields as `userId`.
-- `Sign(claims, cfg)` issues tokens. `RequireRoles(...)` checks a `roles` claim.
+- `Sign(claims, cfg)` issues tokens with an explicit algorithm and signing key. `RequireRoles(...)` requires every listed role.
 
 **gohttp** (outbound)
-- `gohttp.New(cfg, log)` sets a base URL, timeout, default headers and retries.
+- `gohttp.New(cfg, log)` sets a base URL, timeout, default headers and retries. `Do` accepts standard HTTP requests and `HTTP()` exposes the underlying client.
 - Retries use exponential backoff with jitter. They apply to idempotent methods only, unless `RetryNonIdempotent` is set, and only on 5xx, on 429 (honouring `Retry-After`) or on network errors.
-- Forwards `X-Request-ID` from ctx and logs each call through zap with the gologger redaction.
-- `GetJSON[T]` and `PostJSON[Req, Res]`. A non-2xx status returns `*StatusError{Status, Body}`.
+- Forwards `X-Request-ID` from ctx and logs each attempt through zap with URL redaction from gologger.
+- `GetJSON[T]` and `PostJSON[Req, Res]` return `*StatusError` on a non-2xx status, with the status code and up to 64 KiB of the response body.
 
 ## 5. Bring the older packages into line
 
