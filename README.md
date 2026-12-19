@@ -144,7 +144,7 @@ Each package has its own guide. Pick only the ones you need.
 
 | Package | What it does |
 |---|---|
-| [`gorabbit`](gorabbit/README.md) | RabbitMQ topic publish/consume with optional AES encryption |
+| [`gorabbit`](gorabbit/README.md) | RabbitMQ topics with manual ack, dead-lettering, concurrency and reconnect |
 | [`gominio`](gominio/README.md) | MinIO upload, download and streaming |
 | [`aws/gos3`](aws/gos3/README.md) | S3 upload, download and presigned URLs |
 | [`gomail`](gomail/README.md) | SMTP with HTML templates |

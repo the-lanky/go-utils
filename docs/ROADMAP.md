@@ -13,6 +13,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | 3 | `db/gorepo` + `db/gomigrate` | **Done**: merged in PR #13 |
 | 4 | `fiber/goauth` + `gohttp` | **Done**: merged in PR #14 |
 | 5 | Bring gorabbit, gominio, gos3, gomail into line | **Done**: merged in PR #15 |
+| 6 | gorabbit manual ack, concurrency and reconnect | **Implemented** |
 
 Update this table in the PR that changes it.
 
@@ -88,7 +89,7 @@ Decided: yes, without breaking changes. The old API stays as deprecated wrappers
 - **gos3**: `Ping` uses `HeadBucket` with a configurable health bucket. `GetFile` returns a stream and `PresignGet` generates a download URL. `InitGoS3` and `GoS3Client` are deprecated.
 - **gomail**: `Open(cfg) (*Mailer, error)` and `mailer.Send(ctx, Message)` replace the globals. `Ping` dials SMTP and sends `NOOP`. Each operation owns its connection.
 - **gorabbit**: `Open` returns a client with `Close() error`. `Consume(ctx, consumers) error` uses a dedicated connection and stops on context cancellation, so it fits `goapp.Background`. The legacy `New` still returns `GoRabbit` with `Close()`.
-- Follow-ups after this item: gorabbit auto-ack and reconnect.
+- Follow-ups after this item: gorabbit auto-ack and reconnect (now item 6).
 
 ## Small API additions (implemented)
 
@@ -97,11 +98,26 @@ Additive changes found while reviewing the package guides; nothing existing chan
 - `gorabbit.WithExchange(name)`: the topic exchange is no longer fixed to `"exchange"` (that stays the default). Open rejects an empty name.
 - `gominio.Client.GetObject(ctx, location, key)`: streams an object, like gos3's `GetFile`, instead of writing a temp file.
 
+## 6. gorabbit manual ack, concurrency and reconnect (implemented)
+
+Decided with the maintainer (2026-12-19). Everything is additive except reconnect, which is on by default.
+- **Manual ack is opt-in:** `WithManualAck()`. Without it, deliveries stay auto-acked as before.
+- **Settling** (manual ack only):
+  - Success acks the message.
+  - A handler error or panic nacks it with requeue the first time. When the redelivered message fails again, it is rejected without requeue, so it goes to the dead-letter exchange if there is one.
+  - An unknown topic or a decrypt failure is rejected at once.
+- **Prefetch:** `WithPrefetch(n)`, default 10, applied per consumer when manual ack is on. The value used is at least the queue's concurrency.
+- **Dead letter is opt-in:** `WithDeadLetter()` declares a direct exchange `<exchange>.dlx` and, per queue, `<queue>.dlq`. It sets `x-dead-letter-exchange` and `x-dead-letter-routing-key` on the queue. RabbitMQ refuses to redeclare an existing queue with different arguments, so enabling it on a live queue needs that queue deleted or migrated first.
+- **Per-queue concurrency:** a new `Queue{Name, Topics, Concurrency}` and `Client.ConsumeQueues(ctx, ...Queue)`. `Consume(ctx, GoRabbitConsumerMessages)` stays and uses `Concurrency` 1. Above 1, messages in a queue can be handled out of order.
+- **Reconnect is on by default; turn it off with `WithoutReconnect()`.**
+  - Consumer: if the first session fails to start, `Consume` still returns the error, because that usually means bad config. Once a session has run, a dropped connection is redialed with exponential backoff (1s to 30s) and resubscribed, instead of returning an error.
+  - Publisher: the publishing connection or channel reopens on the next `Publish` or `Ping`, but never after `Close`.
+- **Graceful shutdown:** on cancellation, workers stop taking deliveries, finish and ack the message in hand, and only then is the consumer connection closed. Prefetched but unhandled messages return to the queue.
+
 ## Follow-ups (open: discuss before building)
 
 Found while reviewing the package guides. Each would be its own PR.
 
-- **gorabbit manual ack.** Deliveries are auto-acknowledged, so a handler error loses the message. Proposed: manual ack, with requeue or dead-lettering on error, plus reconnect. Behaviour change, so it needs an option or a new major version.
 - **gorabbit publish properties.** `GoRabbitPublisherOption.UserId` and `AppId` are ignored, and messages go out as `text/plain` although the body is JSON.
 - **gorabbit `RetryDelay`.** An `int` in milliseconds, and `Retries` counts the first attempt (gohttp's doesn't). A `time.Duration` field would be clearer; changing the type breaks the API.
 - **Authenticated encryption.** goencrypt and gorabbit use AES-CFB without authentication. AES-GCM changes the wire format, so it needs a version marker and a migration plan.

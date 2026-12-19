@@ -21,9 +21,13 @@ import (
 	"go.uber.org/zap"
 )
 
-// ConsumerFunc is a type that represents the consumer function.
-// Messages are auto-acknowledged when delivered, so a message whose
-// consumer returns an error or panics is logged and not redelivered.
+// ConsumerFunc handles one message. msg.Body is already decrypted.
+//
+// By default messages are auto-acknowledged when delivered, so a message
+// whose handler returns an error or panics is logged and lost. With
+// WithManualAck the message is acknowledged after the handler returns nil,
+// and retried once after an error. Don't call msg.Ack, Nack or Reject
+// yourself.
 type ConsumerFunc func(msg amqp091.Delivery) error
 
 // GoRabbitConsumer is a struct that represents the consumer.
@@ -64,6 +68,7 @@ type GoRabbit interface {
 
 // Client owns a RabbitMQ connection and its publishing channel.
 type Client struct {
+	mu                    sync.Mutex // guards acn and ach, which reconnect replaces
 	acn                   *amqp091.Connection
 	ach                   *amqp091.Channel
 	log                   *zap.Logger
@@ -120,9 +125,12 @@ func (r *Client) Publish(
 			msg, err = r.cr.toBytes(opt.Message)
 		}
 		if err == nil {
-			err = r.ach.PublishWithContext(ctx, r.settings.exchange, opt.Topic, false, false, amqp091.Publishing{
-				ContentType: "text/plain", MessageId: uid, Body: msg,
-			})
+			var ch *amqp091.Channel
+			if ch, err = r.publishChannel(ctx); err == nil {
+				err = ch.PublishWithContext(ctx, r.settings.exchange, opt.Topic, false, false, amqp091.Publishing{
+					ContentType: "text/plain", MessageId: uid, Body: msg,
+				})
+			}
 		}
 		if err == nil {
 			log.Info("message published", zap.String("messageId", uid))
@@ -142,41 +150,47 @@ func (r *Client) Publish(
 	return err
 }
 
-// handleDelivery runs the consumer registered for one message.
-// A panic in the consumer is recovered and logged with its stack; the
-// message is lost (deliveries are auto-acked) and the next one is handled.
-func (r *Client) handleDelivery(
-	ctx context.Context,
-	consumers GoRabbitConsumerMessages,
-	queue string,
-	msg amqp091.Delivery,
-) {
-	messageId := msg.MessageId
-	topic := msg.RoutingKey
-	log := gologger.FromContext(ctx, r.log).With(zap.String("messageId", messageId), zap.String("topic", topic))
+// outcome is how a delivery's handling ended.
+type outcome int
 
+const (
+	handled outcome = iota // handler returned nil
+	failed                 // handler returned an error or panicked: worth one retry
+	poison                 // no handler or undecryptable: retrying can't help
+)
+
+// handleDelivery runs the handler for one message and, with manual ack,
+// settles it. A panic in the handler is recovered and logged with its stack,
+// and the next message is handled.
+func (r *Client) handleDelivery(ctx context.Context, topics map[string]ConsumerFunc, msg amqp091.Delivery) {
+	log := gologger.FromContext(ctx, r.log).With(zap.String("messageId", msg.MessageId), zap.String("topic", msg.RoutingKey))
+	out := r.runHandler(log, topics, msg)
+	if r.settings.manualAck {
+		settle(log, msg, out)
+	}
+}
+
+func (r *Client) runHandler(log *zap.Logger, topics map[string]ConsumerFunc, msg amqp091.Delivery) (out outcome) {
 	defer func() {
 		if rc := recover(); rc != nil {
-			log.Error("consumer panic",
-				zap.Any("panic", rc),
-				zap.ByteString("stack", debug.Stack()),
-			)
+			log.Error("consumer panic", zap.Any("panic", rc), zap.ByteString("stack", debug.Stack()))
+			out = failed
 		}
 	}()
 
 	log.Info("consuming message")
 
-	consumer, ok := consumers[queue][topic]
-	if !ok {
+	consume := topics[msg.RoutingKey]
+	if consume == nil {
 		log.Error("consumer not found")
-		return
+		return poison
 	}
 
 	if r.withMessageEncryption {
 		decrypted, err := r.cr.decrypt(string(msg.Body))
 		if err != nil {
 			log.Error("decrypt message failed", zap.Error(err))
-			return
+			return poison
 		}
 		msg.Body = decrypted
 	}
@@ -185,8 +199,30 @@ func (r *Client) handleDelivery(
 		log.Info("message payload", zap.ByteString("body", msg.Body))
 	}
 
-	if err := consumer.Consume(msg); err != nil {
+	if err := consume(msg); err != nil {
 		log.Error("consume message failed", zap.Error(err))
+		return failed
+	}
+	return handled
+}
+
+// settle acknowledges a message by outcome: ack on success, one requeue
+// after a first failure, otherwise reject (dead-letter if configured).
+func settle(log *zap.Logger, msg amqp091.Delivery, out outcome) {
+	var err error
+	switch {
+	case out == handled:
+		err = msg.Ack(false)
+	case out == failed && !msg.Redelivered:
+		log.Warn("message requeued for one retry")
+		err = msg.Nack(false, true)
+	default:
+		log.Error("message rejected", zap.Bool("redelivered", msg.Redelivered))
+		err = msg.Reject(false)
+	}
+	if err != nil {
+		// The broker redelivers it when the channel closes.
+		log.Error("acknowledge message failed", zap.Error(err))
 	}
 }
 

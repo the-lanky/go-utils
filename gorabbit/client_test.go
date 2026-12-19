@@ -55,14 +55,12 @@ func TestConsumeStopsOnCancellation(t *testing.T) {
 	messages := make(chan amqp091.Delivery, 2)
 	messages <- delivery("order.new")
 	messages <- delivery("order.new")
-	consumers := GoRabbitConsumerMessages{
-		"orders": {"order.new": {Consume: func(amqp091.Delivery) error {
-			calls++
-			cancel()
-			return nil
-		}}},
-	}
-	if err := r.consumeMessages(ctx, consumers, "orders", messages); err != nil || calls != 1 {
+	q := Queue{Name: "orders", Topics: map[string]ConsumerFunc{"order.new": func(amqp091.Delivery) error {
+		calls++
+		cancel()
+		return nil
+	}}}
+	if err := r.consumeMessages(ctx, q, messages); err != nil || calls != 1 {
 		t.Fatalf("calls = %d, error = %v", calls, err)
 	}
 }

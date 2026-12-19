@@ -14,12 +14,23 @@ import (
 	"go.uber.org/zap"
 )
 
-const openTimeout = 30 * time.Second
+const (
+	openTimeout         = 30 * time.Second
+	defaultPrefetch     = 10
+	defaultReconnectMin = time.Second
+	defaultReconnectMax = 30 * time.Second
+)
 
 type settings struct {
-	url       string
-	exchange  string
-	configure []func(*amqp091.Config)
+	url        string
+	exchange   string
+	configure  []func(*amqp091.Config)
+	manualAck  bool
+	prefetch   int
+	deadLetter bool
+	reconnect  bool
+	// reconnectMin and reconnectMax bound the consumer's redial backoff.
+	reconnectMin, reconnectMax time.Duration
 }
 
 // Option customizes Open.
@@ -35,6 +46,44 @@ func WithURL(dsn string) Option {
 // consumers of the same topics must use the same name.
 func WithExchange(name string) Option {
 	return func(s *settings) { s.exchange = name }
+}
+
+// WithManualAck makes consumers acknowledge each message after its handler
+// returns, instead of when it is delivered. A handler error or panic requeues
+// the message once; if the redelivered message fails again it is rejected,
+// which sends it to the queue's dead-letter exchange if it has one (see
+// WithDeadLetter). Messages with no handler or that can't be decrypted are
+// rejected at once.
+func WithManualAck() Option {
+	return func(s *settings) { s.manualAck = true }
+}
+
+// WithPrefetch limits how many unacknowledged messages the broker sends each
+// consumer when manual ack is on. The default is 10; a queue's Concurrency
+// raises it when larger. It has no effect with auto-ack.
+func WithPrefetch(n int) Option {
+	return func(s *settings) { s.prefetch = n }
+}
+
+// WithDeadLetter declares a direct exchange "<exchange>.dlx" and, for each
+// consumed queue, a queue "<queue>.dlq" that receives its rejected messages.
+// RabbitMQ refuses to redeclare an existing queue with different arguments,
+// so enabling this for a queue that already exists needs that queue deleted
+// or migrated first.
+func WithDeadLetter() Option {
+	return func(s *settings) { s.deadLetter = true }
+}
+
+// WithoutReconnect turns automatic reconnection off. Consume then returns an
+// error when its connection drops, and Publish and Ping fail until the client
+// is opened again.
+func WithoutReconnect() Option {
+	return func(s *settings) { s.reconnect = false }
+}
+
+// withReconnectBackoff changes the consumer redial backoff, for tests.
+func withReconnectBackoff(min, max time.Duration) Option {
+	return func(s *settings) { s.reconnectMin, s.reconnectMax = min, max }
 }
 
 // WithAMQPConfig adjusts the driver options before each connection is opened.
@@ -53,7 +102,10 @@ func Open(ctx context.Context, cfg GoRabbitConfiguration, log *zap.Logger, opts 
 		Scheme: "amqp", Host: net.JoinHostPort(cfg.Host, cfg.Port),
 		User: url.UserPassword(cfg.User, cfg.Password), Path: "/",
 	}
-	s := settings{url: dsn.String(), exchange: defaultExchange}
+	s := settings{
+		url: dsn.String(), exchange: defaultExchange, prefetch: defaultPrefetch, reconnect: true,
+		reconnectMin: defaultReconnectMin, reconnectMax: defaultReconnectMax,
+	}
 	for _, opt := range opts {
 		opt(&s)
 	}
@@ -62,6 +114,12 @@ func Open(ctx context.Context, cfg GoRabbitConfiguration, log *zap.Logger, opts 
 	}
 	if strings.TrimSpace(s.exchange) == "" {
 		return nil, errors.New("gorabbit: exchange name is required")
+	}
+	if s.prefetch < 1 {
+		return nil, errors.New("gorabbit: prefetch must be at least 1")
+	}
+	if s.reconnectMin <= 0 || s.reconnectMax < s.reconnectMin {
+		return nil, errors.New("gorabbit: invalid reconnect backoff")
 	}
 	conn, channel, _, err := s.connect(ctx)
 	if err != nil {
@@ -132,22 +190,58 @@ func baseLogger(log *zap.Logger) *zap.Logger {
 	return log
 }
 
-// Connection returns the underlying publishing connection.
-func (r *Client) Connection() *amqp091.Connection { return r.acn }
+// Connection returns the current publishing connection. After a reconnect
+// it is a new connection, so don't keep the value.
+func (r *Client) Connection() *amqp091.Connection {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.acn
+}
 
-// Channel returns the underlying publishing channel.
-func (r *Client) Channel() *amqp091.Channel { return r.ach }
+// Channel returns the current publishing channel. After a reconnect it is a
+// new channel, so don't keep the value.
+func (r *Client) Channel() *amqp091.Channel {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ach
+}
 
-// Ping checks whether the publishing connection and channel are still open.
-// The driver uses broker heartbeats to detect a broken connection.
+// Ping checks whether the publishing connection and channel are open. The
+// driver uses broker heartbeats to detect a broken connection. With
+// reconnect on (the default), Ping reopens a closed connection within ctx,
+// so readiness recovers once the broker is back.
 func (r *Client) Ping(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if r.acn.IsClosed() || r.ach.IsClosed() || r.lifetime.Err() != nil {
-		return amqp091.ErrClosed
+	_, err := r.publishChannel(ctx)
+	return err
+}
+
+// publishChannel returns an open publishing channel, reopening the
+// connection or channel when reconnect is on. It never reopens after Close.
+func (r *Client) publishChannel(ctx context.Context) (*amqp091.Channel, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lifetime.Err() != nil {
+		return nil, amqp091.ErrClosed
 	}
-	return nil
+	if !r.acn.IsClosed() && !r.ach.IsClosed() {
+		return r.ach, nil
+	}
+	if !r.settings.reconnect {
+		return nil, amqp091.ErrClosed
+	}
+	conn, ch, _, err := r.settings.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !r.acn.IsClosed() {
+		_ = r.acn.Close() // only the channel had closed
+	}
+	r.acn, r.ach = conn, ch
+	gologger.FromContext(ctx, r.log).Info("rabbitmq reconnected")
+	return ch, nil
 }
 
 // Close stops consumers and closes the publishing connection and its channel.
@@ -155,7 +249,10 @@ func (r *Client) Ping(ctx context.Context) error {
 func (r *Client) Close() error {
 	r.closeOnce.Do(func() {
 		r.cancel()
-		err := r.acn.CloseDeadline(time.Now().Add(5 * time.Second))
+		r.mu.Lock()
+		acn := r.acn
+		r.mu.Unlock()
+		err := acn.CloseDeadline(time.Now().Add(5 * time.Second))
 		if !errors.Is(err, amqp091.ErrClosed) {
 			r.closeErr = err
 		}
