@@ -26,14 +26,14 @@ type OrderCreated struct {
 func setup(ctx context.Context, app *goapp.App) (*gorabbit.Client, error) {
 	rbt, err := gorabbit.Open(ctx, gorabbit.GoRabbitConfiguration{
 		Host: "localhost", Port: "5672", User: "guest", Password: "guest",
-	}, app.Logger())
+	}, app.Logger(), gorabbit.WithExchange("orders"))
 	if err != nil {
 		return nil, err
 	}
 	app.Register("rabbitmq", rbt)
 
 	// Queue "orders-service" receives topic "order.created" from the
-	// exchange named "exchange".
+	// "orders" exchange.
 	app.Background("orders", func(ctx context.Context) error {
 		return rbt.Consume(ctx, gorabbit.GoRabbitConsumerMessages{
 			"orders-service": {
@@ -65,16 +65,18 @@ func publishOrder(ctx context.Context, rbt *gorabbit.Client, id string) error {
 | `Debug` | `debug` | logs every message payload (consumed ones at Info level); keep it off in production |
 
 These fields build `amqp://user:password@host:port/` on the default virtual
-host. For another virtual host, TLS or anything else a URL carries, use
+host. `WithExchange(name)` sets the topic exchange (default `exchange`). For another virtual host, TLS or anything else a URL carries, use
 `gorabbit.WithURL("amqps://user:pass@host:5671/vhost")`, which replaces the
 fields. `WithAMQPConfig(func(*amqp091.Config))` adjusts the driver settings,
 for example the heartbeat or a TLS config.
 
 ## Messages
 
-- **Exchange.** `Consume` declares one durable topic exchange, named
-  `exchange`, and binds each queue to its topics. Publishers send to the same
-  exchange, so it must exist (start a consumer first, or declare it yourself).
+- **Exchange.** `Consume` declares one durable topic exchange and binds each
+  queue to its topics. It is named `exchange` unless you pass
+  `WithExchange("orders")`; every publisher and consumer of the same topics
+  must use the same name. Publishers send to that exchange, so it must exist
+  (start a consumer first, or declare it yourself).
 - **Publish.** The message is encoded as JSON and, with a `Secret`, encrypted.
   `Retries` is the total number of attempts (default 1; unlike gohttp, it
   counts the first try) and `RetryDelay` the wait between them in

@@ -10,7 +10,8 @@ import (
 	"go.uber.org/zap"
 )
 
-const exchange = "exchange"
+// defaultExchange is the topic exchange used unless WithExchange is given.
+const defaultExchange = "exchange"
 
 // Consume subscribes on a dedicated connection and blocks until ctx is
 // canceled, the client closes, or a subscription fails. It waits for running
@@ -44,7 +45,7 @@ func (r *Client) Consume(ctx context.Context, consumers GoRabbitConsumerMessages
 	defer workers.Wait()
 	defer cancel()
 	failed := make(chan error, 1)
-	err = subscribe(channel, consumers, func(queue string, deliveries <-chan amqp091.Delivery) {
+	err = subscribe(channel, r.settings.exchange, consumers, func(queue string, deliveries <-chan amqp091.Delivery) {
 		workers.Go(func() {
 			if err := r.consumeMessages(ctx, consumers, queue, deliveries); err != nil {
 				select {
@@ -71,7 +72,7 @@ func (r *Client) Consume(ctx context.Context, consumers GoRabbitConsumerMessages
 	}
 }
 
-func subscribe(ch *amqp091.Channel, consumers GoRabbitConsumerMessages, start func(string, <-chan amqp091.Delivery)) error {
+func subscribe(ch *amqp091.Channel, exchange string, consumers GoRabbitConsumerMessages, start func(string, <-chan amqp091.Delivery)) error {
 	if err := ch.ExchangeDeclare(exchange, "topic", true, false, false, false, nil); err != nil {
 		return fmt.Errorf("gorabbit: declare exchange: %w", err)
 	}
@@ -115,7 +116,7 @@ func (r *Client) consumeMessages(ctx context.Context, consumers GoRabbitConsumer
 //
 // Deprecated: use Client.Consume with a cancellation context.
 func (r *legacyClient) Listen(consumers GoRabbitConsumerMessages) {
-	if err := subscribe(r.ach, consumers, func(queue string, messages <-chan amqp091.Delivery) {
+	if err := subscribe(r.ach, r.settings.exchange, consumers, func(queue string, messages <-chan amqp091.Delivery) {
 		go func() {
 			if err := r.consumeMessages(r.lifetime, consumers, queue, messages); err != nil {
 				gologger.FromContext(r.lifetime, r.log).Error("consumer stopped", zap.Error(err))

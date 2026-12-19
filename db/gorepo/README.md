@@ -57,7 +57,7 @@ func routes(app *fiber.App, db *gorm.DB) {
 			return err
 		}
 		return res.Jsonify(c, fiber.StatusOK, "OK", orders,
-			res.CreateMeta(page.Page, page.PerPage, int(total)))
+			goresponse.Meta(page.Page, page.PerPage, total))
 	})
 	app.Get("/orders/:id", func(c fiber.Ctx) error {
 		order, err := repo.Find(c.Context(), c.Params("id"))

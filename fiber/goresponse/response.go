@@ -1,8 +1,6 @@
 package goresponse
 
 import (
-	"math"
-
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -23,22 +21,19 @@ type HttpResponse struct {
 	Meta    *HttpMetaResponse `json:"meta,omitempty"`
 }
 
-// buildMeta is a helper function to build the meta response
-// it is used to provide pagination information
-func buildMeta(
-	page int,
-	perPage int,
-	total int,
-) *HttpMetaResponse {
-	totalPage := 1
+// Meta builds pagination metadata from the page number, the page size and
+// the total number of matching rows. total is an int64 so the count from
+// gorepo.Paginate or GORM's Count passes straight in. TotalPage is at least 1.
+func Meta(page, perPage int, total int64) *HttpMetaResponse {
+	totalPage := int64(1)
 	if total > 0 && perPage > 0 {
-		totalPage = int(math.Ceil(float64(total) / float64(perPage)))
+		totalPage = (total + int64(perPage) - 1) / int64(perPage)
 	}
 	return &HttpMetaResponse{
 		Page:      page,
 		PerPage:   perPage,
-		Total:     total,
-		TotalPage: totalPage,
+		Total:     int(total),
+		TotalPage: int(totalPage),
 	}
 }
 
@@ -97,12 +92,11 @@ func (r *res) Jsonify(
 		JSON(compose(message, data, meta))
 }
 
-// CreateMeta is a helper function to create the meta response
-// it is used to provide pagination information
+// CreateMeta builds pagination metadata. It is Meta with an int total.
 func (r *res) CreateMeta(
 	page int,
 	perPage int,
 	total int,
 ) *HttpMetaResponse {
-	return buildMeta(page, perPage, total)
+	return Meta(page, perPage, int64(total))
 }

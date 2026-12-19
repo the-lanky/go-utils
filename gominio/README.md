@@ -9,8 +9,8 @@ package example
 
 import (
 	"context"
+	"io"
 	"mime/multipart"
-	"os"
 
 	"github.com/the-lanky/go-utils/v3/goapp"
 	"github.com/the-lanky/go-utils/v3/gominio"
@@ -37,15 +37,14 @@ func uploadAvatar(ctx context.Context, client *gominio.Client, file *multipart.F
 	return client.UploadFile(ctx, "avatars", info.ID+info.Ext, info.Buffer, info.Size, info.MimeType)
 }
 
-func readAvatar(ctx context.Context, client *gominio.Client, key string) error {
-	f, err := client.GetFile(ctx, "avatars", key) // a temp file
+func serveAvatar(ctx context.Context, client *gominio.Client, key string, w io.Writer) error {
+	body, err := client.GetObject(ctx, "avatars", key) // a stream; nothing on disk
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	// read f
-	return nil
+	defer body.Close()
+	_, err = io.Copy(w, body)
+	return err
 }
 ```
 
@@ -76,8 +75,12 @@ All objects go in the `ProjectName` bucket. The `location` argument of
   new UUID for `ID`.
 - `UploadFile(ctx, location, key, bytes, size, contentType)` uploads and
   returns the stored location.
+- `GetObject(ctx, location, key)` returns the object as a stream, like gos3's
+  `GetFile`. It checks that the object exists first, so a missing object is an
+  error right away. Close the reader after use.
 - `GetFile(ctx, location, key)` downloads the whole object into a temporary
-  file and returns it open. Close it and remove it when finished.
+  file and returns it open. Close it and remove it when finished. Prefer
+  `GetObject` unless you need a real file.
 
 ## Lifecycle
 

@@ -90,6 +90,13 @@ Decided: yes, without breaking changes. The old API stays as deprecated wrappers
 - **gorabbit**: `Open` returns a client with `Close() error`. `Consume(ctx, consumers) error` uses a dedicated connection and stops on context cancellation, so it fits `goapp.Background`. The legacy `New` still returns `GoRabbit` with `Close()`.
 - Follow-ups after this item: gorabbit auto-ack and reconnect.
 
+## Small API additions (implemented)
+
+Additive changes found while reviewing the package guides; nothing existing changed.
+- `goresponse.Meta(page, perPage int, total int64)`: takes gorepo's `int64` count directly. `CreateMeta` now calls it. It is a package function, not a new interface method, so implementations of `GoResponseClient` keep compiling.
+- `gorabbit.WithExchange(name)`: the topic exchange is no longer fixed to `"exchange"` (that stays the default). Open rejects an empty name.
+- `gominio.Client.GetObject(ctx, location, key)`: streams an object, like gos3's `GetFile`, instead of writing a temp file.
+
 ## Follow-ups (open: discuss before building)
 
 Found while reviewing the package guides. Each would be its own PR.

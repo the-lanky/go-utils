@@ -83,7 +83,7 @@ message in `data`.
 app.Get("/orders", func(c fiber.Ctx) error {
 	page := gorequest.Page(c, gorequest.WithAllowedSort("createdAt", "name"))
 	// page.Offset, page.PerPage and page.Sort go to your query, for example
-	// gorepo.Paginate, and page.Page and page.PerPage to goresponse.CreateMeta.
+	// gorepo.Paginate, and page.Page and page.PerPage to goresponse.Meta.
 	return c.JSON(page)
 })
 ```

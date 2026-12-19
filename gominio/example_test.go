@@ -2,6 +2,7 @@ package gominio_test
 
 import (
 	"context"
+	"io"
 	"mime/multipart"
 	"os"
 
@@ -29,6 +30,12 @@ func Example() {
 	}
 	// Stored as myproject/avatars/<id><ext>.
 	_, _ = client.UploadFile(ctx, "avatars", info.ID+info.Ext, info.Buffer, info.Size, info.MimeType)
+
+	body, err := client.GetObject(ctx, "avatars", info.ID+info.Ext) // a stream
+	if err == nil {
+		defer body.Close()
+		_, _ = io.Copy(io.Discard, body)
+	}
 
 	f, err := client.GetFile(ctx, "avatars", info.ID+info.Ext) // a temp file
 	if err == nil {

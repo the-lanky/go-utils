@@ -120,7 +120,7 @@ func (r *Client) Publish(
 			msg, err = r.cr.toBytes(opt.Message)
 		}
 		if err == nil {
-			err = r.ach.PublishWithContext(ctx, exchange, opt.Topic, false, false, amqp091.Publishing{
+			err = r.ach.PublishWithContext(ctx, r.settings.exchange, opt.Topic, false, false, amqp091.Publishing{
 				ContentType: "text/plain", MessageId: uid, Body: msg,
 			})
 		}

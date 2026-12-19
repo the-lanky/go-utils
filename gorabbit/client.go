@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/rabbitmq/amqp091-go"
@@ -17,6 +18,7 @@ const openTimeout = 30 * time.Second
 
 type settings struct {
 	url       string
+	exchange  string
 	configure []func(*amqp091.Config)
 }
 
@@ -26,6 +28,13 @@ type Option func(*settings)
 // WithURL sets an AMQP or AMQPS URL in place of the separate connection fields.
 func WithURL(dsn string) Option {
 	return func(s *settings) { s.url = dsn }
+}
+
+// WithExchange sets the topic exchange that Publish sends to and Consume
+// declares and binds queues to. The default is "exchange". Publishers and
+// consumers of the same topics must use the same name.
+func WithExchange(name string) Option {
+	return func(s *settings) { s.exchange = name }
 }
 
 // WithAMQPConfig adjusts the driver options before each connection is opened.
@@ -44,12 +53,15 @@ func Open(ctx context.Context, cfg GoRabbitConfiguration, log *zap.Logger, opts 
 		Scheme: "amqp", Host: net.JoinHostPort(cfg.Host, cfg.Port),
 		User: url.UserPassword(cfg.User, cfg.Password), Path: "/",
 	}
-	s := settings{url: dsn.String()}
+	s := settings{url: dsn.String(), exchange: defaultExchange}
 	for _, opt := range opts {
 		opt(&s)
 	}
 	if _, err := amqp091.ParseURI(s.url); err != nil {
 		return nil, errors.New("gorabbit: invalid AMQP URL")
+	}
+	if strings.TrimSpace(s.exchange) == "" {
+		return nil, errors.New("gorabbit: exchange name is required")
 	}
 	conn, channel, _, err := s.connect(ctx)
 	if err != nil {
