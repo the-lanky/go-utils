@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="120" viewBox="0 0 360 120" role="img" aria-labelledby="title">
+  <title id="title">go-utils</title>
+  <style>
+    .word { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; font-size: 64px; font-weight: 700; letter-spacing: -1px; }
+    .go { fill: #00ADD8; }
+    .rest { fill: #2C3E50; }
+    @media (prefers-color-scheme: dark) { .rest { fill: #E6EDF3; } }
+  </style>
+  <!-- mark: rounded square with a white "{ }" holding a bar, read as "helpers" -->
+  <rect x="8" y="12" width="96" height="96" rx="22" fill="#00ADD8"/>
+  <g fill="none" stroke="#FFFFFF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M44 34 C34 34 34 42 34 50 C34 56 30 60 26 60 C30 60 34 64 34 70 C34 78 34 86 44 86"/>
+    <path d="M68 34 C78 34 78 42 78 50 C78 56 82 60 86 60 C82 60 78 64 78 70 C78 78 78 86 68 86"/>
+    <path d="M50 60 L62 60"/>
+  </g>
+  <text x="128" y="82" class="word"><tspan class="go">go</tspan><tspan class="rest">-utils</tspan></text>
+</svg>

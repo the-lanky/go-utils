@@ -184,6 +184,27 @@ func (g *Client) UploadFile(
 	}, nil
 }
 
+// GetObject streams the object at location/key from the ProjectName bucket.
+// Unlike GetFile it writes nothing to disk. It checks the object exists
+// before returning, so a missing object is an error here, not on first read.
+// The caller must close the returned reader.
+func (g *Client) GetObject(ctx context.Context, location, key string) (io.ReadCloser, error) {
+	bucket := g.conf.ProjectName
+	dest := fmt.Sprintf("%s/%s", location, key)
+	obj, err := g.client.GetObject(ctx, bucket, dest, minio.GetObjectOptions{})
+	if err == nil {
+		_, err = obj.Stat()
+		if err != nil {
+			obj.Close()
+		}
+	}
+	if err != nil {
+		gologger.FromContext(ctx, g.log).Error("get object failed", zap.String("bucket", bucket), zap.String("object", dest), zap.Error(err))
+		return nil, err
+	}
+	return obj, nil
+}
+
 // GetFile is a function that gets a file from Minio.
 // It downloads the object into a temporary file and returns it opened and
 // positioned at the start. The caller must close the file and may remove it

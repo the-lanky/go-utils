@@ -9,10 +9,10 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | # | Item | Status |
 |---|---|---|
 | 1 | `goconfig` + `goapp` | **Done**: merged in PR #10 |
-| 2 | `fiber/gorequest` (validation + request helpers) | **Implemented** |
-| 3 | `db/gorepo` + `db/gomigrate` | **Implemented** |
-| 4 | `fiber/goauth` + `gohttp` | **Implemented** |
-| 5 | Bring gorabbit, gominio, gos3, gomail into line | **Implemented** |
+| 2 | `fiber/gorequest` (validation + request helpers) | **Done**: merged in PR #12 |
+| 3 | `db/gorepo` + `db/gomigrate` | **Done**: merged in PR #13 |
+| 4 | `fiber/goauth` + `gohttp` | **Done**: merged in PR #14 |
+| 5 | Bring gorabbit, gominio, gos3, gomail into line | **Done**: merged in PR #15 |
 
 Update this table in the PR that changes it.
 
@@ -20,13 +20,13 @@ Update this table in the PR that changes it.
 
 ## 1. `goconfig` + `goapp` (merged, PR #10)
 
-Done. See the README sections. In short:
+Done. See the [goconfig guide](../goconfig/README.md) and [goapp guide](../goapp/README.md). In short:
 - `goconfig.Load[T]` reads, each source overriding the one before: `default` tags, then `config.yaml`, then `.env`, then environment variables. Env names are the `mapstructure` path in upper snake case (`db.sslMode` reads `DB_SSL_MODE`), with an optional prefix. Fields tagged `required:"true"` are reported together in one `MissingError`.
 - `goapp.New` gives a Fiber app with recover, `/healthz`, `/readyz`, RequestID and HttpLogger. On top of that come `Register`, `Background`, `OnStart` and `OnShutdown`.
 - Graceful shutdown runs in this order: readiness turns 503, then an optional delay, then HTTP drains, then workers stop, then hooks run, then resources close in reverse. Everything after the delay shares one timeout.
 - Connections that never sent a request are closed on shutdown, because fasthttp would otherwise wait on them.
 
-## 2. `fiber/gorequest` (implemented)
+## 2. `fiber/gorequest` (merged, PR #12)
 
 - Dependency: `github.com/go-ozzo/ozzo-validation/v4` plus its `is` rules. **Decided:** ozzo-validation, not go-playground/validator.
 - `gorequest.Bind[T any](c fiber.Ctx) (T, error)` binds the body, then query, then params (Fiber v3 `c.Bind()`). If `T` implements `validation.ValidatableWithContext` or `validation.Validatable`, it is validated with `c.Context()`.
@@ -35,7 +35,7 @@ Done. See the README sections. In short:
 - **Decided:** HTTP 422 `data` uses nested objects and arrays that mirror the request body (`{"email":"...","items":[{"qty":"..."}]}`). Valid array elements use `null` placeholders to preserve indices.
 - Tests: Fiber `app.Test` cases for an invalid body (422 with field errors), malformed JSON (400), and page defaults, the cap and the sort allowlist.
 
-## 3. `db/gorepo` + `db/gomigrate` (implemented)
+## 3. `db/gorepo` + `db/gomigrate` (merged, PR #13)
 
 **gorepo**
 - `gorepo.New[T](db *gorm.DB) *Repository[T]` provides `Find(ctx, id)`, `First`, `List`, `Paginate(ctx, PageQuery, scopes...) ([]T, int64, error)`, `Create`, `Update`, `Updates(ctx, id, map)`, `Delete`, `Exists` and `Count`.
@@ -66,7 +66,7 @@ Done. See the README sections. In short:
 - Limitation: no Go-code migrations.
 - Tests: integration tests against Postgres with an `fstest.MapFS`, skipped when Postgres isn't available. They cover up, status and down, no-change, dirty state and force recovery, concurrent `Up` (each migration applied once), seeds in their own table, and CLI parsing and `create`.
 
-## 4. `fiber/goauth` + `gohttp` (implemented)
+## 4. `fiber/goauth` + `gohttp` (merged, PR #14)
 
 **goauth** (`golang-jwt/jwt/v5`)
 - `goauth.JWT(cfg)` returns a Fiber handler and a configuration error. The config has `Secret` or `PublicKey`, an `Algorithms` allowlist, `Issuer`, `Audience`, `Leeway`, `TokenLookup` (header, cookie or query) and a `Claims` factory. It defaults to a Bearer header and requires expiration unless `AllowMissingExpiration` is set.
@@ -80,7 +80,7 @@ Done. See the README sections. In short:
 - Forwards `X-Request-ID` from ctx and logs each attempt through zap with URL redaction from gologger.
 - `GetJSON[T]` and `PostJSON[Req, Res]` return `*StatusError` on a non-2xx status, with the status code and up to 64 KiB of the response body.
 
-## 5. Bring the older packages into line (implemented)
+## 5. Bring the older packages into line (merged, PR #15)
 
 Decided: yes, without breaking changes. The old API stays as deprecated wrappers.
 - Each package has an error-returning `Open`, `Ping(ctx)`, `Close`, and context-aware network calls. Clients register directly with `goapp.Register`.
@@ -89,3 +89,21 @@ Decided: yes, without breaking changes. The old API stays as deprecated wrappers
 - **gomail**: `Open(cfg) (*Mailer, error)` and `mailer.Send(ctx, Message)` replace the globals. `Ping` dials SMTP and sends `NOOP`. Each operation owns its connection.
 - **gorabbit**: `Open` returns a client with `Close() error`. `Consume(ctx, consumers) error` uses a dedicated connection and stops on context cancellation, so it fits `goapp.Background`. The legacy `New` still returns `GoRabbit` with `Close()`.
 - Follow-ups after this item: gorabbit auto-ack and reconnect.
+
+## Small API additions (implemented)
+
+Additive changes found while reviewing the package guides; nothing existing changed.
+- `goresponse.Meta(page, perPage int, total int64)`: takes gorepo's `int64` count directly. `CreateMeta` now calls it. It is a package function, not a new interface method, so implementations of `GoResponseClient` keep compiling.
+- `gorabbit.WithExchange(name)`: the topic exchange is no longer fixed to `"exchange"` (that stays the default). Open rejects an empty name.
+- `gominio.Client.GetObject(ctx, location, key)`: streams an object, like gos3's `GetFile`, instead of writing a temp file.
+
+## Follow-ups (open: discuss before building)
+
+Found while reviewing the package guides. Each would be its own PR.
+
+- **gorabbit manual ack.** Deliveries are auto-acknowledged, so a handler error loses the message. Proposed: manual ack, with requeue or dead-lettering on error, plus reconnect. Behaviour change, so it needs an option or a new major version.
+- **gorabbit publish properties.** `GoRabbitPublisherOption.UserId` and `AppId` are ignored, and messages go out as `text/plain` although the body is JSON.
+- **gorabbit `RetryDelay`.** An `int` in milliseconds, and `Retries` counts the first attempt (gohttp's doesn't). A `time.Duration` field would be clearer; changing the type breaks the API.
+- **Authenticated encryption.** goencrypt and gorabbit use AES-CFB without authentication. AES-GCM changes the wire format, so it needs a version marker and a migration plan.
+- **gomail templates.** `RenderTemplate` uses `text/template`, so values are not HTML-escaped. `html/template` would escape them but may change output for existing templates.
+- **Nil-logger defaults.** A package given a nil logger calls `gologger.NewLogger`, which writes to `logs/` by default. In containers that is a surprising side effect; consider stdout only for these internal loggers.
