@@ -19,7 +19,7 @@ func Example() {
 
 	rbt, err := gorabbit.Open(ctx, gorabbit.GoRabbitConfiguration{
 		Host: "localhost", Port: "5672", User: "guest", Password: "guest",
-	}, app.Logger(), gorabbit.WithExchange("orders"))
+	}, app.Logger(), gorabbit.WithExchange("orders"), gorabbit.WithManualAck(), gorabbit.WithDeadLetter())
 	if err != nil {
 		panic(err)
 	}
@@ -49,4 +49,20 @@ func ExampleWithURL() {
 	rbt, err := gorabbit.Open(context.Background(), gorabbit.GoRabbitConfiguration{}, nil,
 		gorabbit.WithURL("amqps://orders:secret@mq.internal:5671/orders"))
 	_, _ = rbt, err
+}
+
+// ConsumeQueues sets a concurrency per queue.
+func ExampleClient_ConsumeQueues() {
+	var rbt *gorabbit.Client // gorabbit.Open(...)
+	var sendEmail, handleOrder gorabbit.ConsumerFunc
+
+	err := rbt.ConsumeQueues(context.Background(),
+		gorabbit.Queue{Name: "emails", Concurrency: 8, Topics: map[string]gorabbit.ConsumerFunc{
+			"email.send": sendEmail,
+		}},
+		gorabbit.Queue{Name: "orders", Topics: map[string]gorabbit.ConsumerFunc{ // Concurrency 1: in order
+			"order.created": handleOrder,
+		}},
+	)
+	_ = err
 }

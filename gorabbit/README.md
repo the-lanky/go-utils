@@ -1,6 +1,8 @@
 # gorabbit
 
-Publish and consume topic messages through RabbitMQ, with optional AES encryption.
+Publish and consume topic messages through RabbitMQ, with manual
+acknowledgement, dead-lettering, per-queue concurrency, automatic reconnect
+and optional AES encryption.
 
 `github.com/the-lanky/go-utils/v3/gorabbit`
 
@@ -26,7 +28,7 @@ type OrderCreated struct {
 func setup(ctx context.Context, app *goapp.App) (*gorabbit.Client, error) {
 	rbt, err := gorabbit.Open(ctx, gorabbit.GoRabbitConfiguration{
 		Host: "localhost", Port: "5672", User: "guest", Password: "guest",
-	}, app.Logger(), gorabbit.WithExchange("orders"))
+	}, app.Logger(), gorabbit.WithExchange("orders"), gorabbit.WithManualAck(), gorabbit.WithDeadLetter())
 	if err != nil {
 		return nil, err
 	}
@@ -87,23 +89,104 @@ for example the heartbeat or a TLS config.
   cancelled; it then stops taking deliveries and waits for running handlers,
   so a handler should return promptly during shutdown.
 
-> **Warning:** deliveries are **auto-acknowledged**. If a handler returns an
-> error or panics, the failure is logged and the message is **gone**; it is
-> not requeued. Make handlers record failures themselves (a retry table, an
-> outbox) until manual acknowledgement is added. See the
-> [roadmap](../docs/ROADMAP.md).
+## Acknowledgement and retries
+
+By default deliveries are **auto-acknowledged**: if a handler returns an
+error or panics, the failure is logged and the message is gone. Turn on
+manual acknowledgement for anything you can't afford to lose:
+
+```go
+rbt, err := gorabbit.Open(ctx, cfg, log,
+	gorabbit.WithManualAck(),  // ack after the handler returns nil
+	gorabbit.WithDeadLetter(), // keep messages that fail twice in <queue>.dlq
+	gorabbit.WithPrefetch(20), // unacknowledged messages per consumer (default 10)
+)
+```
+
+With `WithManualAck`, each message is settled after its handler runs:
+
+| Handler result | What happens |
+|---|---|
+| returns nil | acknowledged |
+| error or panic, first delivery | requeued once |
+| error or panic, redelivered | rejected: moved to the dead-letter queue, or dropped without one |
+| no handler for the topic, or decrypt fails | rejected at once |
+
+Messages are delivered at least once, so make handlers idempotent, for
+example with [goredis `Idempotent`](../goredis/README.md#idempotency) keyed on
+`msg.MessageId`. Don't call `msg.Ack`, `Nack` or `Reject` yourself.
+
+`WithDeadLetter` declares a direct exchange `<exchange>.dlx` and a queue
+`<queue>.dlq` per consumed queue, and sets `x-dead-letter-exchange` on the
+queue. RabbitMQ refuses to redeclare an existing queue with different
+arguments (`PRECONDITION_FAILED`), so to enable it on a queue that already
+exists, delete the queue or move its messages first.
+
+On shutdown with manual ack, in-flight handlers finish and acknowledge their
+message before the connection closes; prefetched messages that weren't
+started go back to the queue.
+
+## Concurrency
+
+`Consume` handles one message per queue at a time, in order. For more, use
+`ConsumeQueues` with a `Concurrency` per queue:
+
+```go
+err := rbt.ConsumeQueues(ctx,
+	gorabbit.Queue{Name: "emails", Concurrency: 8, Topics: map[string]gorabbit.ConsumerFunc{
+		"email.send": sendEmail,
+	}},
+	gorabbit.Queue{Name: "orders", Topics: map[string]gorabbit.ConsumerFunc{ // Concurrency 1: in order
+		"order.created": handleOrder,
+	}},
+)
+```
+
+With `Concurrency` above 1, messages from that queue can be handled out of
+order. With manual ack, the prefetch is raised to at least `Concurrency`.
+
+## Reconnect
+
+Reconnection is on by default.
+
+- If the first connection or subscription fails, `Consume` returns the error,
+  because that usually means bad configuration. Once it has been consuming, a
+  dropped connection is redialed with backoff (1s, doubling to 30s) and the
+  queues are subscribed again. Messages that were unacknowledged when the
+  connection dropped are redelivered by the broker.
+- The publishing connection reopens on the next `Publish` or `Ping`, so
+  `/readyz` recovers once the broker is back.
+
+`WithoutReconnect()` restores the old behaviour: `Consume` returns an error
+when its connection drops (so a `goapp.Background` worker stops the service
+for the orchestrator to restart), and `Publish` and `Ping` fail until the
+client is opened again.
 
 Encryption is AES-CFB without authentication. It hides message contents but
 does not detect tampering. Every publisher and consumer must share the same
 `Secret`.
 
+## Options
+
+| Option | Default | Effect |
+|---|---|---|
+| `WithURL(dsn)` | built from the config fields | full AMQP(S) URL, for a virtual host or TLS |
+| `WithExchange(name)` | `exchange` | topic exchange for publishing and consuming |
+| `WithManualAck()` | off | acknowledge after the handler; retry once |
+| `WithPrefetch(n)` | 10 | unacknowledged messages per consumer, with manual ack |
+| `WithDeadLetter()` | off | declare `<exchange>.dlx` and `<queue>.dlq` |
+| `WithoutReconnect()` | reconnect on | fail instead of reconnecting |
+| `WithAMQPConfig(fn)` | none | adjust the driver config, e.g. heartbeat or TLS |
+
 ## Lifecycle
 
 `Ping` checks the publishing connection and channel, which the driver
-monitors with broker heartbeats. `Close` closes them. `Connection()` and
-`Channel()` expose the publishing connection and channel for anything else.
+monitors with broker heartbeats, and reopens them when reconnect is on.
+`Close` stops consumers and closes the connection; nothing reconnects after
+it. `Connection()` and `Channel()` return the current publishing connection
+and channel; after a reconnect they are new objects, so don't keep them.
 
 ## Deprecated
 
-`New`, `Listen` and the `GoRabbit` interface still work. Use `Open`,
-`Consume` and `*gorabbit.Client` instead.
+`New`, `Listen` and the `GoRabbit` interface still work, without manual ack
+or reconnect. Use `Open`, `Consume` and `*gorabbit.Client` instead.

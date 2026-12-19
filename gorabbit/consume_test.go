@@ -42,7 +42,7 @@ func TestConsumerPanicDoesNotStopQueue(t *testing.T) {
 	close(msgs)
 
 	// Returns once the channel is closed; panics must not escape.
-	newTestRbt().consumeMessages(context.Background(), consumers, "orders", msgs)
+	newTestRbt().consumeMessages(context.Background(), queuesFrom(consumers)[0], msgs)
 
 	if len(handled) != 2 {
 		t.Fatalf("handled %v, want both order.ok messages", handled)
@@ -60,14 +60,12 @@ func TestHandleDeliveryDecrypts(t *testing.T) {
 	r := newTestRbt()
 	r.withMessageEncryption = true
 	r.cr = initCrypto(secret)
-	consumers := GoRabbitConsumerMessages{
-		"orders": {"order.created": {Consume: func(m amqp091.Delivery) error {
-			got = string(m.Body)
-			return nil
-		}}},
-	}
+	topics := map[string]ConsumerFunc{"order.created": func(m amqp091.Delivery) error {
+		got = string(m.Body)
+		return nil
+	}}
 
-	r.handleDelivery(context.Background(), consumers, "orders", amqp091.Delivery{RoutingKey: "order.created", Body: enc})
+	r.handleDelivery(context.Background(), topics, amqp091.Delivery{RoutingKey: "order.created", Body: enc})
 	if got != `{"id":"42"}` {
 		t.Fatalf("consumer got %q", got)
 	}

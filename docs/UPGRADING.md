@@ -1,5 +1,18 @@
 # Upgrading go-utils
 
+## gorabbit reconnect (v3.x)
+
+`gorabbit` clients now reconnect by default. Before, a dropped connection
+made `Consume` return an error, which stopped a `goapp.Background` worker
+and the service with it, and `Publish` failed until a restart. Now `Consume`
+redials and resubscribes, and `Publish` and `Ping` reopen the publishing
+connection. The first connection still fails fast. Pass
+`gorabbit.WithoutReconnect()` to keep the old behaviour.
+
+Manual acknowledgement, dead-lettering and per-queue concurrency are opt-in
+and change nothing unless you use them. See the
+[gorabbit guide](../gorabbit/README.md#acknowledgement-and-retries).
+
 ## Deprecated in v3
 
 These still work, but each package now has an error-returning `Open`, a
