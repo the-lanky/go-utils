@@ -12,7 +12,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | 2 | `fiber/gorequest` (validation + request helpers) | **Implemented** |
 | 3 | `db/gorepo` + `db/gomigrate` | **Implemented** |
 | 4 | `fiber/goauth` + `gohttp` | **Implemented** |
-| 5 | Bring gorabbit, gominio, gos3, gomail into line | Planned (needs 1) |
+| 5 | Bring gorabbit, gominio, gos3, gomail into line | **Implemented** |
 
 Update this table in the PR that changes it.
 
@@ -80,12 +80,12 @@ Done. See the README sections. In short:
 - Forwards `X-Request-ID` from ctx and logs each attempt through zap with URL redaction from gologger.
 - `GetJSON[T]` and `PostJSON[Req, Res]` return `*StatusError` on a non-2xx status, with the status code and up to 64 KiB of the response body.
 
-## 5. Bring the older packages into line
+## 5. Bring the older packages into line (implemented)
 
 Decided: yes, without breaking changes. The old API stays as deprecated wrappers.
-- Each package gets `Open(ctx, cfg, log) (Client, error)`, `Ping(ctx)`, `Close` and calls that take ctx.
+- Each package has an error-returning `Open`, `Ping(ctx)`, `Close`, and context-aware network calls. Clients register directly with `goapp.Register`.
 - **gominio**: `Ping` uses `BucketExists`. `InitGoMinio` and `GoMinioClient` become deprecated.
-- **gos3**: `Ping` uses `HeadBucket`. Also add `GetFile` and `PresignGet`. `InitGoS3` and `GoS3Client` become deprecated.
-- **gomail**: `Open(cfg) (*Mailer, error)` and `mailer.Send(ctx, Message)` replace the globals. `Ping` dials SMTP.
-- **gorabbit**: `Open` returns errors instead of calling `log.Fatal`. `Consume(ctx, consumers) error` stops when ctx is cancelled, so it fits `goapp.Background`. `Close() error`.
+- **gos3**: `Ping` uses `HeadBucket` with a configurable health bucket. `GetFile` returns a stream and `PresignGet` generates a download URL. `InitGoS3` and `GoS3Client` are deprecated.
+- **gomail**: `Open(cfg) (*Mailer, error)` and `mailer.Send(ctx, Message)` replace the globals. `Ping` dials SMTP and sends `NOOP`. Each operation owns its connection.
+- **gorabbit**: `Open` returns a client with `Close() error`. `Consume(ctx, consumers) error` uses a dedicated connection and stops on context cancellation, so it fits `goapp.Background`. The legacy `New` still returns `GoRabbit` with `Close()`.
 - Follow-ups after this item: gorabbit auto-ack and reconnect.

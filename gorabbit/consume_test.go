@@ -1,6 +1,7 @@
 package gorabbit
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -10,8 +11,8 @@ import (
 
 // newTestRbt returns a client with no channel: if anything called Listen
 // again (the old panic recovery did), the test would crash on a nil channel.
-func newTestRbt() *rbt {
-	return &rbt{log: zap.NewNop(), cr: initCrypto("")}
+func newTestRbt() *Client {
+	return &Client{log: zap.NewNop(), cr: initCrypto("")}
 }
 
 func delivery(topic string) amqp091.Delivery {
@@ -41,7 +42,7 @@ func TestConsumerPanicDoesNotStopQueue(t *testing.T) {
 	close(msgs)
 
 	// Returns once the channel is closed; panics must not escape.
-	newTestRbt().consumeMessages(consumers, "orders", msgs)
+	newTestRbt().consumeMessages(context.Background(), consumers, "orders", msgs)
 
 	if len(handled) != 2 {
 		t.Fatalf("handled %v, want both order.ok messages", handled)
@@ -66,7 +67,7 @@ func TestHandleDeliveryDecrypts(t *testing.T) {
 		}}},
 	}
 
-	r.handleDelivery(consumers, "orders", amqp091.Delivery{RoutingKey: "order.created", Body: enc})
+	r.handleDelivery(context.Background(), consumers, "orders", amqp091.Delivery{RoutingKey: "order.created", Body: enc})
 	if got != `{"id":"42"}` {
 		t.Fatalf("consumer got %q", got)
 	}

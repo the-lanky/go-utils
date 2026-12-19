@@ -2,14 +2,18 @@ package gomail
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"io"
+	"net/smtp"
 	"path/filepath"
+	"sync/atomic"
 	"text/template"
 
 	mail "gopkg.in/gomail.v2"
 )
 
-// GoMailConfig is a struct that represents the configuration for the GoMail.
+// GoMailConfig contains the SMTP endpoint, credentials, and message defaults.
 type GoMailConfig struct {
 	Host         string `mapstructure:"host"`
 	Port         int    `mapstructure:"port"`
@@ -19,7 +23,9 @@ type GoMailConfig struct {
 	RootTemplate string `mapstructure:"rootTemplate"`
 }
 
-// SendMailOption is a struct that represents the options for the SendMail function.
+// SendMailOption is the legacy email type.
+//
+// Deprecated: use Message with Mailer.Send.
 type SendMailOption struct {
 	Subject     string
 	Body        string
@@ -28,105 +34,121 @@ type SendMailOption struct {
 	Attachments []string
 }
 
-// mailConf is a variable that represents the configuration for the GoMail.
-var mailConf GoMailConfig
+// Message contains the headers, HTML body, and paths of files to attach.
+type Message SendMailOption
 
-// dialer is a reusable SMTP dialer.
-// It is initialized once in Init() and reused for all emails.
-var dialer *mail.Dialer
+var defaultMailer atomic.Pointer[Mailer]
 
-// Init is a function that initializes the GoMail.
-// It takes a GoMailConfig and returns an error.
-// This is used to initialize the GoMail.
+// Init sets the default SMTP configuration for the legacy helpers.
+//
+// Deprecated: use Open and keep the returned mailer.
 func Init(conf GoMailConfig) {
-	mailConf = conf
-	dialer = mail.NewDialer(
-		conf.Host,
-		conf.Port,
-		conf.Username,
-		conf.Password,
-	)
-	// gomail uses STARTTLS when the server offers it, checked against the
-	// system CA pool, and implicit TLS on port 465.
+	defaultMailer.Store(newMailer(conf))
 }
 
-// NewEmail is a function that creates a new SendMailOption.
-// It takes a subject, to, from, and attachments and returns a SendMailOption.
-// This is used to create a new SendMailOption.
-func NewEmail(
-	subject string,
-	to []string,
-	from string,
-	attachments []string,
-) *SendMailOption {
-	return &SendMailOption{
-		Subject:     subject,
-		To:          to,
-		From:        from,
-		Attachments: attachments,
-	}
+// NewEmail builds a message for the legacy helpers.
+//
+// Deprecated: construct a Message directly.
+func NewEmail(subject string, to []string, from string, attachments []string) *SendMailOption {
+	return &SendMailOption{Subject: subject, To: to, From: from, Attachments: attachments}
 }
 
-// LoadTemplate is a function that loads a template and renders it.
-// It takes a template name and data and returns an error.
-// This is used to load a template and render it.
+// LoadTemplate renders an HTML body using the legacy template directory.
+//
+// Deprecated: use Mailer.RenderTemplate.
 func (o *SendMailOption) LoadTemplate(templateName string, data any) error {
-	t, err := template.ParseFiles(filepath.Join(mailConf.RootTemplate, templateName))
+	root := ""
+	if m := defaultMailer.Load(); m != nil {
+		root = m.conf.RootTemplate
+	}
+	body, err := renderTemplate(root, templateName, data)
 	if err != nil {
 		return err
 	}
-	buf := new(bytes.Buffer)
-	if err := t.Execute(buf, data); err != nil {
-		return err
-	}
-	o.Body = buf.String()
+	o.Body = body
 	return nil
 }
 
-// SendMail is a function that sends an email.
-// It takes a body and returns an error.
-// This is used to send an email.
+// SendMail sends an email with the default SMTP configuration.
+//
+// Deprecated: use Mailer.Send.
 func (o *SendMailOption) SendMail(body string) error {
-	if dialer == nil {
+	m := defaultMailer.Load()
+	if m == nil {
 		return errors.New("gomail: Init must be called before SendMail")
 	}
-
-	from := o.From
-	if from == "" {
-		from = mailConf.From
+	msg := Message(*o)
+	if body != "" {
+		msg.Body = body
 	}
-	if from == "" {
-		return errors.New("gomail: no sender, set From on the email or in GoMailConfig")
-	}
-	if len(o.To) == 0 {
-		return errors.New("gomail: no recipients")
-	}
-
-	// Create a new message.
-	m := mail.NewMessage()
-
-	// Set the headers.
-	m.SetHeader("From", from)
-	m.SetHeader("To", o.To...)
-	m.SetHeader("Subject", o.Subject)
-	m.SetHeader("Content-Type", "text/html; charset=utf-8")
-
-	// Set the body.
-	if len(body) > 0 {
-		m.SetBody("text/html", body)
-	} else {
-		m.SetBody("text/html", o.Body)
-	}
-
-	// Set the attachments.
-	for _, attachment := range o.Attachments {
-		m.Attach(attachment)
-	}
-
-	// Send the email using the reusable dialer.
-	if err := dialer.DialAndSend(m); err != nil {
+	raw, err := m.message(msg)
+	if err != nil {
 		return err
 	}
+	// The legacy dialer selects and caches an auth mechanism on first use.
+	// Copy it per send to retain that behavior without shared mutations.
+	dialer := m.Dialer()
+	return dialer.DialAndSend(raw)
+}
 
-	return nil
+func renderTemplate(root, name string, data any) (string, error) {
+	t, err := template.ParseFiles(filepath.Join(root, name))
+	if err != nil {
+		return "", err
+	}
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, data); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+func (m *Mailer) message(msg Message) (*mail.Message, error) {
+	if msg.From == "" {
+		msg.From = m.conf.From
+	}
+	if msg.From == "" {
+		return nil, errors.New("gomail: no sender, set From on the email or in GoMailConfig")
+	}
+	if len(msg.To) == 0 {
+		return nil, errors.New("gomail: no recipients")
+	}
+
+	raw := mail.NewMessage()
+	raw.SetHeader("From", msg.From)
+	raw.SetHeader("To", msg.To...)
+	raw.SetHeader("Subject", msg.Subject)
+	raw.SetHeader("Content-Type", "text/html; charset=utf-8")
+	raw.SetBody("text/html", msg.Body)
+	for _, attachment := range msg.Attachments {
+		raw.Attach(attachment)
+	}
+	return raw, nil
+}
+
+// Send sends one message and closes its SMTP connection.
+func (m *Mailer) Send(ctx context.Context, msg Message) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	raw, err := m.message(msg)
+	if err != nil {
+		return err
+	}
+	// gomail handles envelope address parsing and MIME formatting. Keep the
+	// underlying SMTP error because mail.Send formats it without wrapping it.
+	var sendErr error
+	err = mail.Send(mail.SendFunc(func(from string, to []string, contents io.WriterTo) error {
+		sendErr = m.withSMTP(ctx, func(client *smtp.Client) error {
+			if err := m.authenticate(client); err != nil {
+				return err
+			}
+			return sendSMTP(client, from, to, contents)
+		})
+		return sendErr
+	}), raw)
+	if sendErr != nil {
+		return sendErr
+	}
+	return err
 }
