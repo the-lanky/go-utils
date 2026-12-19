@@ -13,7 +13,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | 3 | `db/gorepo` + `db/gomigrate` | **Done**: merged in PR #13 |
 | 4 | `fiber/goauth` + `gohttp` | **Done**: merged in PR #14 |
 | 5 | Bring gorabbit, gominio, gos3, gomail into line | **Done**: merged in PR #15 |
-| 6 | gorabbit manual ack, concurrency and reconnect | **Implemented** |
+| 6 | gorabbit manual ack, concurrency and reconnect | **Done**: merged in PR #18 |
 
 Update this table in the PR that changes it.
 
@@ -91,14 +91,14 @@ Decided: yes, without breaking changes. The old API stays as deprecated wrappers
 - **gorabbit**: `Open` returns a client with `Close() error`. `Consume(ctx, consumers) error` uses a dedicated connection and stops on context cancellation, so it fits `goapp.Background`. The legacy `New` still returns `GoRabbit` with `Close()`.
 - Follow-ups after this item: gorabbit auto-ack and reconnect (now item 6).
 
-## Small API additions (implemented)
+## Small API additions (merged, PR #17)
 
 Additive changes found while reviewing the package guides; nothing existing changed.
 - `goresponse.Meta(page, perPage int, total int64)`: takes gorepo's `int64` count directly. `CreateMeta` now calls it. It is a package function, not a new interface method, so implementations of `GoResponseClient` keep compiling.
 - `gorabbit.WithExchange(name)`: the topic exchange is no longer fixed to `"exchange"` (that stays the default). Open rejects an empty name.
 - `gominio.Client.GetObject(ctx, location, key)`: streams an object, like gos3's `GetFile`, instead of writing a temp file.
 
-## 6. gorabbit manual ack, concurrency and reconnect (implemented)
+## 6. gorabbit manual ack, concurrency and reconnect (merged, PR #18)
 
 Decided with the maintainer (2026-12-19). Everything is additive except reconnect, which is on by default.
 - **Manual ack is opt-in:** `WithManualAck()`. Without it, deliveries stay auto-acked as before.
