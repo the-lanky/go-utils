@@ -737,27 +737,55 @@ err := rdb.Consume(ctx, goredis.ConsumerConfig{
 
 ### gorabbit
 
+Open a client at startup and register it for readiness and shutdown. Run
+`Consume` as a `goapp.Background` worker.
+
 ```go
-rbt := gorabbit.New(gorabbit.GoRabbitConfiguration{
-    Host: "localhost", Port: "5672", User: "guest", Password: "guest",
-    Secret: "", // empty = no encryption; otherwise exactly 16, 24 or 32 bytes
-}, log)
-defer rbt.Close()
+import (
+    "context"
 
-rbt.Listen(gorabbit.GoRabbitConsumerMessages{
-    "orders-service": { // queue
-        "order.created": {Consume: func(msg amqp091.Delivery) error {
-            return handle(msg.Body)
-        }},
-    },
-})
+    "github.com/the-lanky/go-utils/v3/goapp"
+    "github.com/the-lanky/go-utils/v3/gorabbit"
+)
 
-err := rbt.Publisher().Publish(ctx, gorabbit.GoRabbitPublisherOption{
-    Topic: "order.created", Message: order, Retries: 3, RetryDelay: 500,
-})
+func registerOrders(ctx context.Context, app *goapp.App, dsn string,
+    handle gorabbit.ConsumerFunc,
+) (*gorabbit.Client, error) {
+    rbt, err := gorabbit.Open(ctx, gorabbit.GoRabbitConfiguration{}, app.Logger(),
+        gorabbit.WithURL(dsn))
+    if err != nil {
+        return nil, err
+    }
+    app.Register("rabbitmq", rbt)
+    app.Background("orders", func(ctx context.Context) error {
+        return rbt.Consume(ctx, gorabbit.GoRabbitConsumerMessages{
+            "orders-service": {
+                "order.created": {Consume: handle},
+            },
+        })
+    })
+    return rbt, nil
+}
+
+func publishOrder(ctx context.Context, rbt *gorabbit.Client, order any) error {
+    return rbt.Publish(ctx, gorabbit.GoRabbitPublisherOption{
+        Topic: "order.created", Message: order, Retries: 3, RetryDelay: 500,
+    })
+}
 ```
 
-Messages go through a durable topic exchange named `exchange` as JSON. Deliveries are auto-acknowledged: a consumer that returns an error or panics is logged with its stack, that message is dropped, and the queue carries on with the next one. With a secret, each message is AES-CFB encrypted with a random IV sent in front of the ciphertext, so publishers and consumers must use the same secret and library version.
+`Consume` declares the durable topic exchange `exchange` and subscribes
+on a dedicated connection. Publishers need that exchange to exist before
+sending. On context cancellation, `Consume` stops taking deliveries and
+waits for running handlers. A handler should return promptly during
+shutdown. `Ping` checks the publishing connection and channel, which the
+driver monitors with broker heartbeats. `Connection()` and `Channel()`
+expose the publishing connection and channel.
+
+Deliveries are auto-acknowledged. If a handler errors or panics, the
+failure is logged and the queue continues with the next delivery. The
+existing `Secret` setting still controls message encryption. The legacy
+`New`, `Listen`, and `GoRabbit` API is deprecated.
 
 ### goencrypt
 
@@ -772,48 +800,113 @@ Each call uses a fresh random IV stored in front of the ciphertext, so any insta
 ### gominio
 
 ```go
-gominio.InitGoMinio(gominio.GoMinioConfig{
-    Endpoint: "localhost:9000", AccessKey: "...", SecretKey: "...",
-    ProjectName: "my-bucket", UseSSL: false,
-}, log)
+import (
+    "context"
+    "mime/multipart"
 
-info, err := gominio.GoMinioClient.MExtractFileInfo(fileHeader) // from c.FormFile
-up, err := gominio.GoMinioClient.UploadFile(ctx, "avatars", info.ID+info.Ext, info.Buffer, info.Size, info.MimeType)
+    "github.com/the-lanky/go-utils/v3/goapp"
+    "github.com/the-lanky/go-utils/v3/gominio"
+)
 
-f, err := gominio.GoMinioClient.GetFile(ctx, "avatars", "abc.png")
-defer os.Remove(f.Name())
-defer f.Close()
+func registerMinio(ctx context.Context, app *goapp.App, conf gominio.GoMinioConfig) (*gominio.Client, error) {
+    client, err := gominio.Open(ctx, conf, app.Logger())
+    if err != nil {
+        return nil, err
+    }
+    app.Register("minio", client)
+    return client, nil
+}
+
+func uploadAvatar(ctx context.Context, client *gominio.Client, file *multipart.FileHeader) (*gominio.UploadFileResponse, error) {
+    info, err := client.MExtractFileInfo(file)
+    if err != nil {
+        return nil, err
+    }
+    return client.UploadFile(ctx, "avatars", info.ID+info.Ext, info.Buffer, info.Size, info.MimeType)
+}
 ```
 
-`ProjectName` is the bucket, and it must already exist.
+`ProjectName` is the existing bucket that `Ping` checks with `BucketExists`.
+`GetFile(ctx, location, key)` returns an open temporary file. Close it
+and remove it when finished. `Client()` exposes the MinIO SDK client.
+`InitGoMinio` and `GoMinioClient` are deprecated.
 
 ### gos3
 
 ```go
-gos3.InitGoS3(ctx, gos3.GoS3Config{
-    Region: "ap-southeast-1", BaseEndpoint: "https://s3.ap-southeast-1.amazonaws.com",
-    AccessKeyID: "...", SecretAccessKey: "...", ProjectName: "myproject",
-}, log)
+import (
+    "context"
+    "io"
+    "time"
 
-res, err := gos3.GoS3Client.UploadFile(ctx, "images", "a.png", file) // bucket "myproject-images"
+    "github.com/the-lanky/go-utils/v3/aws/gos3"
+    "github.com/the-lanky/go-utils/v3/goapp"
+)
+
+func registerS3(ctx context.Context, app *goapp.App, conf gos3.GoS3Config) (*gos3.Client, error) {
+    client, err := gos3.Open(ctx, conf, app.Logger(), gos3.WithHealthBucket("myproject-images"))
+    if err != nil {
+        return nil, err
+    }
+    app.Register("s3", client)
+    return client, nil
+}
+
+func openImage(ctx context.Context, client *gos3.Client, key string) (io.ReadCloser, error) {
+    return client.GetFile(ctx, "images", key)
+}
+
+func imageURL(ctx context.Context, client *gos3.Client, key string) (string, error) {
+    return client.PresignGet(ctx, "images", key, 15*time.Minute)
+}
 ```
 
-The bucket is `ProjectName` and the bucket argument joined with `-` (just `ProjectName` when the argument is empty). Path-style addressing is enabled, so S3-compatible stores work too.
+With `ProjectName: "myproject"`, passing `"images"` to `UploadFile`,
+`GetFile`, or `PresignGet` selects the `myproject-images` bucket.
+`Ping` calls `HeadBucket` with `ProjectName` by default. Use
+`WithHealthBucket` to supply a different full bucket name. Close the
+`GetFile` body after reading it. Path-style addressing is enabled by
+default, and `Client()` exposes the SDK client. Leave both static
+credential fields empty to use the AWS credential chain. `InitGoS3` and
+`GoS3Client` are deprecated.
 
 ### gomail
 
 ```go
-gomail.Init(gomail.GoMailConfig{
-    Host: "smtp.example.com", Port: 587, Username: "...", Password: "...",
-    From: "no-reply@example.com", RootTemplate: "templates/mail",
-})
+import (
+    "context"
 
-m := gomail.NewEmail("Welcome", []string{"user@example.com"}, "", nil) // "" uses config From
-if err := m.LoadTemplate("welcome.html", data); err != nil { ... }
-err := m.SendMail("") // "" sends the loaded template
+    "github.com/the-lanky/go-utils/v3/goapp"
+    "github.com/the-lanky/go-utils/v3/gomail"
+)
+
+func registerMailer(app *goapp.App, conf gomail.GoMailConfig) (*gomail.Mailer, error) {
+    mailer, err := gomail.Open(conf, gomail.WithLogger(app.Logger()))
+    if err != nil {
+        return nil, err
+    }
+    app.Register("smtp", mailer)
+    return mailer, nil
+}
+
+func sendWelcome(ctx context.Context, mailer *gomail.Mailer, email string, data any) error {
+    body, err := mailer.RenderTemplate("welcome.html", data)
+    if err != nil {
+        return err
+    }
+    return mailer.Send(ctx, gomail.Message{
+        Subject: "Welcome",
+        To: []string{email},
+        Body: body,
+    })
+}
 ```
 
-STARTTLS is used when the server offers it; port 465 uses implicit TLS.
+Each operation opens and closes its own SMTP connection. `Ping` dials
+and issues `NOOP`. SMTP uses STARTTLS when offered and implicit TLS
+on port 465. `Send` supports PLAIN and CRAM-MD5 by default. Configure
+another mechanism with `WithDialerOptions` and `smtp.Auth`. The legacy
+`Init`, `NewEmail`, and `SendMail` API is deprecated.
 
 ## Development
 
@@ -821,7 +914,7 @@ STARTTLS is used when the server offers it; port 465 uses implicit TLS.
 go build ./... && go vet ./... && go test -race ./...
 ```
 
-Integration tests run when their database is configured:
+Integration tests run when the corresponding service is configured:
 
 ```sh
 docker run --rm -d -p 56379:6379 redis:7
@@ -829,4 +922,7 @@ GOREDIS_TEST_URL=redis://localhost:56379/0 go test -race ./goredis/
 
 docker run --rm -d -p 55432:5432 -e POSTGRES_PASSWORD='p@ss word' postgres:16
 GOPOSTGRES_TEST_URL='postgres://postgres:p%40ss%20word@localhost:55432/postgres?sslmode=disable' go test -race ./db/...
+
+docker run --rm -d -p 127.0.0.1:55672:5672 rabbitmq:4-alpine
+GORABBIT_TEST_URL=amqp://guest:guest@127.0.0.1:55672/ go test -race ./gorabbit/
 ```

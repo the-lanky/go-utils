@@ -29,37 +29,101 @@ type GoMinioConfig struct {
 	UseSSL      bool   `mapstructure:"useSSL"`
 }
 
-// gminio is a struct that represents the GoMinio client.
-type gminio struct {
-	client *minio.Client
-	log    *zap.Logger
-	conf   GoMinioConfig
+// Client is a MinIO client for a configured bucket.
+type Client struct {
+	client    *minio.Client
+	log       *zap.Logger
+	conf      GoMinioConfig
+	transport *http.Transport
 }
 
-// GoMinioClient is a global variable that represents the GoMinio client.
-var GoMinioClient *gminio
+// Option customizes Open and New.
+type Option func(*minio.Options)
 
-// InitGoMinio is a function that initializes the GoMinio client.
-func InitGoMinio(config GoMinioConfig, log *zap.Logger) {
+// WithMinioOptions adjusts the underlying SDK options. A caller-supplied
+// transport remains owned by the caller.
+func WithMinioOptions(configure func(*minio.Options)) Option { return configure }
+
+// Open builds a client for the configured endpoint. Use Ping to check bucket access.
+func Open(ctx context.Context, conf GoMinioConfig, log *zap.Logger, opts ...Option) (*Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	options := minio.Options{
+		Creds:  credentials.NewStaticV4(conf.AccessKey, conf.SecretKey, ""),
+		Secure: conf.UseSSL,
+	}
+	for _, opt := range opts {
+		opt(&options)
+	}
+	var transport *http.Transport
+	if options.Transport == nil {
+		var err error
+		transport, err = minio.DefaultTransport(options.Secure)
+		if err != nil {
+			return nil, fmt.Errorf("gominio: create transport: %w", err)
+		}
+		options.Transport = transport
+	}
+	raw, err := minio.New(conf.Endpoint, &options)
+	if err != nil {
+		return nil, fmt.Errorf("gominio: open client: %w", err)
+	}
+	log = baseLogger(log).Named("GoMinio")
+	gologger.FromContext(ctx, log).Info("minio client initialized")
+	return &Client{client: raw, log: log, conf: conf, transport: transport}, nil
+}
+
+// New opens a client and logs fatally on failure.
+func New(ctx context.Context, conf GoMinioConfig, log *zap.Logger, opts ...Option) *Client {
+	log = baseLogger(log)
+	client, err := Open(ctx, conf, log, opts...)
+	if err != nil {
+		gologger.FromContext(ctx, log.Named("GoMinio")).Fatal("initialize minio client failed", zap.Error(err))
+	}
+	return client
+}
+
+func baseLogger(log *zap.Logger) *zap.Logger {
 	if log == nil {
-		log = gologger.NewLogger(
-			gologger.SetServiceName("GoMinio"),
-		)
+		return gologger.NewLogger(gologger.SetServiceName("GoMinio"))
 	}
-	log = log.Named("GoMinio")
-	c, er := minio.New(config.Endpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4(config.AccessKey, config.SecretKey, ""),
-		Secure: config.UseSSL,
-	})
-	if er != nil {
-		log.Fatal("initialize minio client failed", zap.Error(er))
+	return log
+}
+
+// GoMinioClient is the client set by InitGoMinio.
+//
+// Deprecated: use Open and keep the returned client.
+var GoMinioClient *Client
+
+// InitGoMinio sets the package's default client.
+//
+// Deprecated: use New or Open.
+func InitGoMinio(config GoMinioConfig, log *zap.Logger) {
+	GoMinioClient = New(context.Background(), config, log)
+}
+
+// Client returns the underlying MinIO SDK client.
+func (g *Client) Client() *minio.Client { return g.client }
+
+// Ping checks that the configured bucket exists and is accessible.
+func (g *Client) Ping(ctx context.Context) error {
+	exists, err := g.checkBucket(ctx, g.conf.ProjectName)
+	if err != nil {
+		return err
 	}
-	log.Info("minio client initialized")
-	GoMinioClient = &gminio{
-		client: c,
-		log:    log,
-		conf:   config,
+	if !exists {
+		return fmt.Errorf("gominio: bucket %q not found", g.conf.ProjectName)
 	}
+	return nil
+}
+
+// Close releases idle connections owned by this client.
+func (g *Client) Close() error {
+	if g.transport != nil {
+		g.transport.CloseIdleConnections()
+	}
+	return nil
 }
 
 // UploadFileResponse is a struct that represents the response from the UploadFile function.
@@ -79,7 +143,7 @@ type ExtractedFileInfo struct {
 }
 
 // UploadFile is a function that uploads a file to Minio.
-func (g *gminio) UploadFile(
+func (g *Client) UploadFile(
 	ctx context.Context,
 	location string,
 	key string,
@@ -125,7 +189,7 @@ func (g *gminio) UploadFile(
 // positioned at the start. The caller must close the file and may remove it
 // with os.Remove(file.Name()).
 // Any failure, including a missing object, is returned as an error.
-func (g *gminio) GetFile(
+func (g *Client) GetFile(
 	ctx context.Context,
 	location string,
 	key string,
@@ -170,7 +234,7 @@ func (g *gminio) GetFile(
 }
 
 // ExtractFileInfo is a function that extracts the file info from a file.
-func (g *gminio) ExtractFileInfo(f *os.File) (*ExtractedFileInfo, error) {
+func (g *Client) ExtractFileInfo(f *os.File) (*ExtractedFileInfo, error) {
 	if f == nil {
 		return nil, errors.New("file is nil")
 	}
@@ -201,7 +265,7 @@ func (g *gminio) ExtractFileInfo(f *os.File) (*ExtractedFileInfo, error) {
 }
 
 // MExtractFileInfo is a function that extracts the file info from a multipart file.
-func (g *gminio) MExtractFileInfo(f *multipart.FileHeader) (*ExtractedFileInfo, error) {
+func (g *Client) MExtractFileInfo(f *multipart.FileHeader) (*ExtractedFileInfo, error) {
 	fn := f.Filename
 	fs := f.Size
 	ext := filepath.Ext(fn)
@@ -229,7 +293,7 @@ func (g *gminio) MExtractFileInfo(f *multipart.FileHeader) (*ExtractedFileInfo, 
 }
 
 // checkBucket is a function that checks if a bucket exists.
-func (g *gminio) checkBucket(
+func (g *Client) checkBucket(
 	ctx context.Context,
 	bucketName string,
 ) (bool, error) {

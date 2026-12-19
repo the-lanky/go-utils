@@ -2,12 +2,17 @@ package gos3
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"mime/multipart"
+	"net/http"
 	"strings"
+	"time"
 
 	"github.com/the-lanky/go-utils/v3/gologger"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
@@ -15,62 +20,167 @@ import (
 	"go.uber.org/zap"
 )
 
+// GoS3Config configures the SDK client and bucket prefix.
 type GoS3Config struct {
-	Region          string
-	BaseEndpoint    string
-	AccessKeyID     string
-	SecretAccessKey string
-	ProjectName     string
+	Region          string `mapstructure:"region"`
+	BaseEndpoint    string `mapstructure:"baseEndpoint"`
+	AccessKeyID     string `mapstructure:"accessKeyID"`
+	SecretAccessKey string `mapstructure:"secretAccessKey"`
+	ProjectName     string `mapstructure:"projectName"`
 }
 
-type gos3 struct {
-	client *s3.Client
-	log    *zap.Logger
-	conf   GoS3Config
+// Client wraps the S3 SDK and its health bucket.
+type Client struct {
+	client       *s3.Client
+	log          *zap.Logger
+	conf         GoS3Config
+	healthBucket string
+	transport    *http.Transport
 }
 
-var GoS3Client *gos3
+type settings struct {
+	healthBucket string
+	sdkOptions   []func(*s3.Options)
+}
 
-func InitGoS3(
-	ctx context.Context,
-	conf GoS3Config,
-	log *zap.Logger,
-) {
-	if log == nil {
-		log = gologger.NewLogger(
-			gologger.SetServiceName("GoS3"),
-		)
+// Option customizes Open and New.
+type Option func(*settings)
+
+// WithHealthBucket sets the full bucket name Ping checks.
+func WithHealthBucket(bucket string) Option {
+	return func(s *settings) { s.healthBucket = bucket }
+}
+
+// WithS3Options adjusts underlying SDK options. A supplied HTTP client remains
+// owned by its caller.
+func WithS3Options(configure func(*s3.Options)) Option {
+	return func(s *settings) { s.sdkOptions = append(s.sdkOptions, configure) }
+}
+
+// Open builds an S3 client. The AWS credential chain is used when both
+// static credential fields are empty. Call Ping to check bucket access.
+func Open(ctx context.Context, conf GoS3Config, log *zap.Logger, opts ...Option) (*Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	log = log.Named("GoS3")
-
-	cnf, er := config.LoadDefaultConfig(
-		ctx,
+	settings := settings{healthBucket: bucketName(conf.ProjectName, "")}
+	for _, opt := range opts {
+		opt(&settings)
+	}
+	transport := awshttp.NewBuildableClient().GetTransport()
+	httpClient := &http.Client{
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 || (req.Response.StatusCode != http.StatusTemporaryRedirect &&
+				req.Response.StatusCode != http.StatusPermanentRedirect) {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}
+	loadOptions := []func(*config.LoadOptions) error{
 		config.WithRegion(conf.Region),
 		config.WithBaseEndpoint(conf.BaseEndpoint),
-	)
-	if er != nil {
-		log.Fatal("load aws config failed", zap.Error(er))
+		config.WithHTTPClient(httpClient),
 	}
-
-	client := s3.NewFromConfig(cnf, func(o *s3.Options) {
-		o.UsePathStyle = true
-		o.Credentials = credentials.NewStaticCredentialsProvider(
-			conf.AccessKeyID,
-			conf.SecretAccessKey,
-			"",
-		)
-	})
-
-	GoS3Client = &gos3{
-		client: client,
-		log:    log,
-		conf:   conf,
+	if conf.AccessKeyID != "" || conf.SecretAccessKey != "" {
+		loadOptions = append(loadOptions, config.WithCredentialsProvider(staticCredentials(conf)))
 	}
-	log.Info("[GoS3] Initialized successfully...")
+	cnf, err := config.LoadDefaultConfig(ctx, loadOptions...)
+	if err != nil {
+		transport.CloseIdleConnections()
+		return nil, fmt.Errorf("gos3: load AWS config: %w", err)
+	}
+	client := s3.NewFromConfig(cnf, append([]func(*s3.Options){
+		func(o *s3.Options) { o.UsePathStyle = true },
+	}, settings.sdkOptions...)...)
+
+	log = baseLogger(log).Named("GoS3")
+	gologger.FromContext(ctx, log).Info("s3 client initialized")
+	return &Client{client: client, log: log, conf: conf, healthBucket: settings.healthBucket, transport: transport}, nil
 }
 
-func (g *gos3) Client() *s3.Client {
-	return g.client
+// New opens a client and logs fatally on failure.
+func New(ctx context.Context, conf GoS3Config, log *zap.Logger, opts ...Option) *Client {
+	log = baseLogger(log)
+	client, err := Open(ctx, conf, log, opts...)
+	if err != nil {
+		gologger.FromContext(ctx, log.Named("GoS3")).Fatal("initialize s3 client failed", zap.Error(err))
+	}
+	return client
+}
+
+func baseLogger(log *zap.Logger) *zap.Logger {
+	if log == nil {
+		return gologger.NewLogger(gologger.SetServiceName("GoS3"))
+	}
+	return log
+}
+
+func staticCredentials(conf GoS3Config) aws.CredentialsProvider {
+	return credentials.NewStaticCredentialsProvider(conf.AccessKeyID, conf.SecretAccessKey, "")
+}
+
+// GoS3Client is the client set by InitGoS3.
+//
+// Deprecated: use Open and keep the returned client.
+var GoS3Client *Client
+
+// InitGoS3 sets the package's default client.
+//
+// Deprecated: use New or Open.
+func InitGoS3(ctx context.Context, conf GoS3Config, log *zap.Logger) {
+	GoS3Client = New(ctx, conf, log, WithS3Options(func(o *s3.Options) {
+		o.Credentials = staticCredentials(conf)
+	}))
+}
+
+// Client returns the underlying S3 SDK client.
+func (g *Client) Client() *s3.Client { return g.client }
+
+// Ping uses HeadBucket to check access to the configured health bucket.
+func (g *Client) Ping(ctx context.Context) error {
+	if g.healthBucket == "" {
+		return fmt.Errorf("gos3: configure ProjectName or WithHealthBucket for Ping")
+	}
+	_, err := g.client.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(g.healthBucket)})
+	if err != nil {
+		return fmt.Errorf("gos3: head bucket %q: %w", g.healthBucket, err)
+	}
+	return nil
+}
+
+// Close releases idle connections owned by this client.
+func (g *Client) Close() error {
+	g.transport.CloseIdleConnections()
+	return nil
+}
+
+// GetFile opens an object for streaming. The caller closes the returned body.
+func (g *Client) GetFile(ctx context.Context, bucket, key string) (io.ReadCloser, error) {
+	dest := bucketName(g.conf.ProjectName, bucket)
+	res, err := g.client.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(dest), Key: aws.String(key)})
+	if err != nil {
+		gologger.FromContext(ctx, g.log).Error("get file failed", zap.String("bucket", dest), zap.String("key", key), zap.Error(err))
+		return nil, err
+	}
+	return res.Body, nil
+}
+
+// PresignGet returns a URL for downloading an object. Expiry must be at
+// least one second and at most seven days.
+func (g *Client) PresignGet(ctx context.Context, bucket, key string, expiry time.Duration) (string, error) {
+	if expiry < time.Second || expiry > 7*24*time.Hour {
+		return "", fmt.Errorf("gos3: presign expiry must be between one second and seven days")
+	}
+	dest := bucketName(g.conf.ProjectName, bucket)
+	res, err := s3.NewPresignClient(g.client).PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(dest), Key: aws.String(key),
+	}, s3.WithPresignExpires(expiry))
+	if err != nil {
+		return "", err
+	}
+	return res.URL, nil
 }
 
 type GoS3UploadFileResult struct {
@@ -78,7 +188,7 @@ type GoS3UploadFileResult struct {
 	Location string
 }
 
-func (g *gos3) UploadFile(
+func (g *Client) UploadFile(
 	ctx context.Context,
 	bucket string,
 	key string,
