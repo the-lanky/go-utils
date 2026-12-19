@@ -4,8 +4,8 @@ Verify and sign JWTs, read typed claims, and protect Fiber routes with role chec
 
 `github.com/the-lanky/go-utils/v3/fiber/goauth`
 
-Mount JWT middleware before role checks. Missing or invalid tokens return
-HTTP 401. A valid token missing any required role returns HTTP 403.
+Mount the JWT middleware before role checks. A missing or invalid token
+returns HTTP 401. A valid token without every required role returns HTTP 403.
 
 ```go
 package example
@@ -25,7 +25,7 @@ type userClaims struct {
 
 func registerUsers(app *fiber.App, secret []byte) error {
 	auth, err := goauth.JWT(goauth.Config{
-		Secret:   secret,
+		Secret:   secret, // HS256 by default: at least 32 bytes
 		Issuer:   "accounts",
 		Audience: "users-api",
 		Claims:   func() jwt.Claims { return new(userClaims) },
@@ -41,7 +41,7 @@ func registerUsers(app *fiber.App, secret []byte) error {
 	return nil
 }
 
-func signUserToken(secret []byte, id, tenant string) (string, error) {
+func signUserToken(secret []byte, id, tenant string, roles ...string) (string, error) {
 	return goauth.Sign(userClaims{
 		RoleClaims: goauth.RoleClaims{
 			RegisteredClaims: jwt.RegisteredClaims{
@@ -50,24 +50,58 @@ func signUserToken(secret []byte, id, tenant string) (string, error) {
 				Audience:  jwt.ClaimStrings{"users-api"},
 				ExpiresAt: jwt.NewNumericDate(time.Now().Add(15 * time.Minute)),
 			},
-			Roles: []string{"reader"},
+			Roles: roles,
 		},
 		Tenant: tenant,
 	}, goauth.SignConfig{Algorithm: "HS256", Key: secret})
 }
 ```
 
-HMAC defaults to HS256, which requires a secret of at least 32 bytes.
-Asymmetric verification takes a parsed public key and an explicit algorithm
-allowlist. Expiration is required by default. Use `Issuer`, `Audience`,
-and `Leeway` to configure claim checks. The default token source is
-`Authorization: Bearer <token>`. To select a raw token from another source,
-set `TokenLookup` to `header:X-Token`, `cookie:session`, or `query:token`.
-When logging incoming requests, use `gologger.RedactHeaders` or
-`gologger.RedactBodyKeys` for custom names that the default rules do not cover.
+With goerror's handler (or goapp), the responses are:
 
-Without a claims factory, use `Claims[jwt.MapClaims](c)`. A custom factory
-returns a fresh claims value for every request. Use `ClaimsFrom[T](ctx)` in
-code that receives a standard context. The subject is available in context
-logs as `userId`. Role checks support `jwt.MapClaims` and custom claims with
-`GetRoles() []string`, including types that embed `goauth.RoleClaims`.
+| Request | Response |
+|---|---|
+| token with role `reader` | `200 {"id":"u1","tenant":"acme"}` |
+| valid token, no `reader` role | `403 {"message":"Forbidden","data":null,"code":0,"type":"Forbidden"}` |
+| no token, or a bad one | `401 {"message":"Unauthorized","data":null,"code":0,"type":"Unauthorized"}` |
+
+## Config
+
+| Field | Meaning |
+|---|---|
+| `Secret` | HMAC key. HMAC defaults to HS256, and the secret must be at least as long as the hash (32 bytes for HS256). |
+| `PublicKey` | parsed RSA, ECDSA or Ed25519 public key for asymmetric verification. Set `Secret` or `PublicKey`, not both. |
+| `Algorithms` | accepted algorithms. Required with `PublicKey`. |
+| `Issuer` | required `iss`, when set |
+| `Audience` | required `aud` entry, when set (one value) |
+| `Leeway` | clock skew allowed for `exp`, `nbf` and `iat` |
+| `TokenLookup` | `header:X-Token`, `cookie:session` or `query:token` for a raw token. Default: `Authorization: Bearer <token>`. |
+| `AllowMissingExpiration` | accept tokens without `exp` (they are rejected by default) |
+| `Claims` | factory returning a fresh claims value per request. Default: `jwt.MapClaims`. |
+
+Asymmetric verification needs an explicit algorithm allowlist:
+
+```go
+auth, err := goauth.JWT(goauth.Config{
+	PublicKey:  pub, // ed25519.PublicKey, *rsa.PublicKey or *ecdsa.PublicKey
+	Algorithms: []string{"EdDSA"},
+})
+```
+
+## Claims and roles
+
+- `Claims[T](c)` reads the verified claims in a handler. Without a `Claims`
+  factory, use `Claims[jwt.MapClaims](c)`.
+- `ClaimsFrom[T](ctx)` reads them from a standard context, for code below the
+  handler.
+- The subject is added to [context logs](../../gologger/README.md#request-context)
+  as `userId`.
+- `RequireRoles(roles...)` requires every listed role. It reads `roles` from
+  `jwt.MapClaims` or from any claims type with `GetRoles() []string`, which
+  types that embed `goauth.RoleClaims` have.
+- `Sign(claims, SignConfig{Algorithm, Key})` issues a token. Use a `[]byte`
+  for HMAC or the matching private key for asymmetric algorithms.
+
+Tokens are bearer secrets: `Authorization` and `Cookie` headers are masked in
+the HTTP logs. If you read tokens from another header, add it with
+`gologger.RedactHeaders`.

@@ -18,16 +18,28 @@ func registerOrders(app *fiber.App) {
 	res := goresponse.NewGoResponseClient()
 	app.Get("/orders", func(c fiber.Ctx) error {
 		page := gorequest.Page(c)
-		// Replace these values with the current page of results and the full count.
-		orders, total := []string{}, 0
-		meta := res.CreateMeta(page.Page, page.PerPage, total)
+		// Replace these with the current page of results and the full count.
+		orders, total := []string{"A-1", "A-2"}, int64(12)
+		meta := res.CreateMeta(page.Page, page.PerPage, int(total))
 		return res.Jsonify(c, fiber.StatusOK, "OK", orders, meta)
 	})
 }
 ```
 
-`Jsonify` sets the status and returns `message` and `data`. Pass `nil` to
-omit `meta`. `CreateMeta` fills `page`, `perPage`, `total`, and
-`totalPage` from the page number, page size, and total matching rows. Use
-[gorequest](../gorequest/README.md) to parse pagination parameters and
-[goerror](../goerror/README.md) to format errors.
+`GET /orders?page=2&perPage=10` answers:
+
+```json
+{"message":"OK","data":["A-1","A-2"],"meta":{"page":2,"perPage":10,"total":12,"totalPage":2}}
+```
+
+- `Jsonify(c, status, message, data, meta)` sets the status and writes the
+  envelope. Pass `nil` as `meta` to leave it out.
+- `CreateMeta(page, perPage, total)` fills `page`, `perPage`, `total` and
+  `totalPage` from the page number, page size and the total number of
+  matching rows. `gorepo.Paginate` returns the total as `int64`, so convert it
+  with `int(total)`.
+
+Use [gorequest](../gorequest/README.md) to parse pagination parameters,
+[gorepo](../../db/gorepo/README.md) to query a page, and
+[goerror](../goerror/README.md) for error responses, which use the same
+`message` and `data` fields.

@@ -1,5 +1,20 @@
 # Upgrading go-utils
 
+## Deprecated in v3
+
+These still work, but each package now has an error-returning `Open`, a
+`Ping(ctx)` and a `Close` that fit `goapp.Register`. Move to the new API at
+your own pace; the old one stays until a major version.
+
+| Package | Deprecated | Use instead |
+|---|---|---|
+| gopostgres | `SetupPostgreConnection`, `GetPostgreConnection`, `GoPostgresConnection` | `Register`, `Connection` |
+| gopostgres | `SetupPostgreTransaction`, `GetPostgreTransaction`, `GoTransaction`, `GoPostgresTransaction` | `Transaction`, `NewGoPostgresTransaction` |
+| gominio | `InitGoMinio`, `GoMinioClient` | `Open` and keep the `*Client` |
+| gos3 | `InitGoS3`, `GoS3Client` | `Open` and keep the `*Client` |
+| gomail | `Init`, `NewEmail`, `SendMailOption.LoadTemplate`, `SendMail` | `Open`, `Message`, `Mailer.RenderTemplate`, `Mailer.Send` |
+| gorabbit | `New`, `GoRabbit`, `Listen` | `Open`, `*Client`, `Consume` in a `goapp.Background` worker |
+
 ## Upgrading from v2
 
 v3 replaces logrus with [zap](https://github.com/uber-go/zap). Change imports from `.../go-utils/v2/...` to `.../go-utils/v3/...`, then check these changes:

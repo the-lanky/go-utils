@@ -16,22 +16,67 @@ import (
 	"github.com/the-lanky/go-utils/v3/goredis"
 )
 
-func connect(ctx context.Context, redisURL string) (goredis.GoRedis, error) {
-	return goredis.Open(ctx, goredis.GoRedisConfig{
-		URL:         redisURL,
+func connect(ctx context.Context) (goredis.GoRedis, error) {
+	rdb, err := goredis.Open(ctx, goredis.GoRedisConfig{
+		URL:         "redis://localhost:6379/0",
 		KeyPrefix:   "orders",
 		NotFoundTTL: 30 * time.Second,
 	}, nil)
+	if err != nil {
+		return nil, err
+	}
+	// The raw client does not add KeyPrefix; build keys with Key.
+	rdb.Client().Incr(ctx, rdb.Key("visits", "home")) // orders:visits:home
+	return rdb, nil
 }
 ```
 
-Close the client at shutdown with `rdb.Close()`. `goredis.New(conf, log, debug)` pings with a 5s timeout and stops the program on startup failure. Use `Addr` or a URL for a single instance.
+`Open(ctx, cfg, log, opts...)` connects and pings, and returns an error.
+`goredis.New(cfg, log, debug)` pings with a 5s timeout and stops the program
+on failure.
 
-Give several `Addrs` for a Cluster or `MasterName` for Sentinel. Leave pool size and timeouts at zero to use go-redis defaults. `WithRedisOptions` lets you change anything else. `rdb.Ping(ctx)` is for health checks. `rdb.Client()` returns the raw go-redis client for any other command (counters, hashes, sorted sets). Keys given to the raw client are not prefixed, so build them with `rdb.Key("user", id)`.
+- `rdb.Ping(ctx)` is for readiness checks and `rdb.Close()` for shutdown;
+  register the client with [goapp](../goapp/README.md) to get both.
+- `rdb.Client()` returns the raw go-redis `UniversalClient` for any other
+  command (counters, hashes, sorted sets). Keys given to the raw client are
+  not prefixed, so build them with `rdb.Key("user", id)`.
+- `WithRedisOptions(func(*redis.UniversalOptions))` changes anything else, and
+  `WithDebug(true)` logs each operation's key at Debug level (never values).
+
+## Config
+
+| Field | Key | Meaning |
+|---|---|---|
+| `URL` | `url` | `redis://` or `rediss://` URL; wins for the fields it carries |
+| `Addr` | `address` | one `host:port` |
+| `Addrs` | `addresses` | several addresses for a Cluster |
+| `MasterName` | `master_name` | Sentinel master; `Addrs` are then the sentinels |
+| `Username`, `Password`, `Database` | `username`, `password`, `database` | credentials and DB number |
+| `TLS` | `tls` | use TLS |
+| `ClientName` | `client_name` | `CLIENT SETNAME` |
+| `PoolSize`, `MinIdleConns`, `MaxRetries` | `pool_size`, `min_idle_conns`, `max_retries` | pool; zero uses go-redis defaults |
+| `DialTimeout`, `ReadTimeout`, `WriteTimeout`, `PoolTimeout` | `dial_timeout`, ... | timeouts; zero uses go-redis defaults |
+| `KeyPrefix` | `key_prefix` | added to every key, channel and stream the helpers touch |
+| `NotFoundTTL` | `not_found_ttl` | how long a loader's `ErrNotFound` is cached; zero turns it off |
+| `TTLJitter` | `ttl_jitter` | ±fraction applied to cache TTLs; zero means 0.1, negative turns it off |
+
+> **Note:** unlike the other packages, goredis keys are snake_case in YAML
+> (`key_prefix`, not `keyPrefix`). Environment variable names are the same
+> either way: `REDIS_KEY_PREFIX` under a parent key `redis`.
 
 ## Cache
 
-Use `Save` and `Get` for individual values and `Delete` or `DeleteByPattern` for invalidation. `Get` returns `goredis.ErrNotFound` on a miss. Return the same error from a loader to cache a miss for `NotFoundTTL`.
+Values are stored as JSON.
+
+- `Save(ctx, key, v, ttl)` and `Get(ctx, key, &dest)` read and write single
+  values; `ttl` 0 means no expiry. `Get` returns `goredis.ErrNotFound` on a miss.
+- `SetNX(ctx, key, v, ttl)` writes only when the key is absent and reports
+  whether it did.
+- `Delete(ctx, keys...)` removes keys. `DeleteByPattern(ctx, "user:*", 500)`
+  removes matching keys with `SCAN` and `UNLINK`, `500` keys per batch, so it
+  doesn't block Redis.
+
+Return `goredis.ErrNotFound` from a loader to cache the miss for `NotFoundTTL`.
 
 ```go
 package example
