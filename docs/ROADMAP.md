@@ -124,10 +124,55 @@ Decided with the maintainer (2026-12-20): support a fixed set of schemas in one 
 
 ## Follow-ups (open: discuss before building)
 
-Found while reviewing the package guides. Each would be its own PR.
+Found while reviewing the package guides and the codebase. Each would be its own PR. All were checked against the code on 2026-12-20 and still apply. Refer to them by ID (F1, F2, ...) and move one into the Status table when it's decided.
 
-- **gorabbit publish properties.** `GoRabbitPublisherOption.UserId` and `AppId` are ignored, and messages go out as `text/plain` although the body is JSON.
-- **gorabbit `RetryDelay`.** An `int` in milliseconds, and `Retries` counts the first attempt (gohttp's doesn't). A `time.Duration` field would be clearer; changing the type breaks the API.
-- **Authenticated encryption.** goencrypt and gorabbit use AES-CFB without authentication. AES-GCM changes the wire format, so it needs a version marker and a migration plan.
-- **gomail templates.** `RenderTemplate` uses `text/template`, so values are not HTML-escaped. `html/template` would escape them but may change output for existing templates.
-- **Nil-logger defaults.** A package given a nil logger calls `gologger.NewLogger`, which writes to `logs/` by default. In containers that is a surprising side effect; consider stdout only for these internal loggers.
+| ID | Item | Breaking? | Status |
+|---|---|---|---|
+| F1 | gorabbit publish properties | No | Open |
+| F2 | gorabbit `RetryDelay` type | Yes, unless added as a new field | Open |
+| F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
+| F4 | gomail HTML-escaped templates | Output may change | Open |
+| F5 | Nil-logger defaults | Behaviour change | Open |
+| F6 | Empty placeholder packages | No | Open |
+
+**Suggested order:**
+1. F1 and F6: small and safe.
+2. F5 and F4: behaviour changes that can be opt-in.
+3. F2: needs an API decision.
+4. F3: needs a migration plan.
+
+### F1. gorabbit publish properties
+
+`GoRabbitPublisherOption.UserId` and `AppId` are ignored, and messages go out as `text/plain` although the body is JSON (`gorabbit/gorabbit.go`, `amqp.Publishing{ContentType: "text/plain", ...}`).
+- Proposal: set `AppId` and `UserId` on the publishing, and send `application/json` for unencrypted bodies.
+- Open: which content type for encrypted bodies (`application/octet-stream`?). Also note that RabbitMQ rejects a `UserId` that differs from the connection's user, so should it be validated or documented?
+
+### F2. gorabbit `RetryDelay`
+
+An `int` in milliseconds, and `Retries` counts the first attempt (gohttp's doesn't).
+- Proposal: add a `RetryBackoff time.Duration` field that wins when it's set, and deprecate `RetryDelay`. That way the change isn't breaking.
+- Open: keep the meaning of `Retries` and document it, or add a new field that counts retries only?
+
+### F3. Authenticated encryption
+
+goencrypt and gorabbit use AES-CFB without authentication (`goencrypt/goencrypt.go`, `gorabbit/gorabbit.go`). Tampered ciphertext decrypts to garbage instead of failing.
+- Proposal: AES-GCM with a version prefix byte. Decrypt reads both formats, and encrypting with GCM is opt-in at first (for example `WithAEAD()`), so publishers and consumers can be upgraded one at a time.
+- Open: the version marker format, when GCM becomes the default (next major?), and whether goencrypt and gorabbit share one implementation.
+
+### F4. gomail templates
+
+`RenderTemplate` uses `text/template` (`gomail/mail.go`), so values are not HTML-escaped. `html/template` would escape them but may change output for existing templates.
+- Proposal: add `RenderHTMLTemplate` (or an option) built on `html/template`, document it as the safe choice, and keep `RenderTemplate` as it is.
+- Open: switch the default in the next major?
+
+### F5. Nil-logger defaults
+
+A package given a nil logger calls `gologger.NewLogger`, which writes to `logs/` by default. In containers that is a surprising side effect.
+- Proposal: build the fallback logger with stdout only (no file).
+- Open: is this a fix (patch release) or a behaviour change that needs an option?
+
+### F6. Empty placeholder packages
+
+`constant/`, `db/gomongo/` and `gostringy/` contain only a `.gitkeep`, and nothing references them. They suggest packages that don't exist.
+- Proposal: remove them, or add them as roadmap items if they are planned.
+- Open: is a MongoDB client (`gomongo`) planned? If so, it needs its own design item following the package conventions.
