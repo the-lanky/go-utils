@@ -15,7 +15,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | 5 | Bring gorabbit, gominio, gos3, gomail into line | **Done**: merged in PR #15 |
 | 6 | gorabbit manual ack, concurrency and reconnect | **Done**: merged in PR #18 |
 | 7 | `gopostgres` `SearchPath` for a fixed set of schemas | **Done**: merged in PR #22 |
-| F1 | gorabbit publish properties | **In review**: branch `feature/gorabbit-publish-properties` |
+| F1 | gorabbit publish properties | **In review**: PR #26 |
 
 Update this table in the PR that changes it.
 
