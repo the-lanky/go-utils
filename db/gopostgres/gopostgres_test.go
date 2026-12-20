@@ -73,6 +73,40 @@ func TestBuildDSNFromURL(t *testing.T) {
 	}
 }
 
+func TestBuildDSNSearchPath(t *testing.T) {
+	fields, _ := buildDSN(GoPostgresConfiguration{Database: "app", SearchPath: " billing, public "})
+	u, _ := url.Parse(fields)
+	if got := u.Query().Get("search_path"); got != "billing, public" {
+		t.Fatalf("search_path = %q in %q", got, fields)
+	}
+
+	fromURL, _ := buildDSN(GoPostgresConfiguration{URL: "postgres://u@h/db", SearchPath: "billing"})
+	u, _ = url.Parse(fromURL)
+	if got := u.Query().Get("search_path"); got != "billing" {
+		t.Fatalf("search_path = %q in %q", got, fromURL)
+	}
+
+	kept, _ := buildDSN(GoPostgresConfiguration{URL: "postgres://u@h/db?search_path=keep", SearchPath: "ignored"})
+	u, _ = url.Parse(kept)
+	if got := u.Query().Get("search_path"); got != "keep" {
+		t.Fatalf("URL search_path overridden: %q", kept)
+	}
+
+	kv, _ := buildDSN(GoPostgresConfiguration{URL: "host=h user=u dbname=d", SearchPath: "billing, public"})
+	if !strings.HasSuffix(kv, ` search_path='billing, public'`) {
+		t.Fatalf("unexpected key=value DSN %q", kv)
+	}
+	kvKept, _ := buildDSN(GoPostgresConfiguration{URL: "host=h search_path=keep", SearchPath: "ignored"})
+	if strings.Contains(kvKept, "ignored") {
+		t.Fatalf("key=value search_path overridden: %q", kvKept)
+	}
+
+	none, _ := buildDSN(GoPostgresConfiguration{SearchPath: "   "})
+	if strings.Contains(none, "search_path") {
+		t.Fatalf("blank SearchPath added: %q", none)
+	}
+}
+
 func TestOpenStopsOnCancelledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
