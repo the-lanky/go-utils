@@ -24,6 +24,7 @@ const (
 type settings struct {
 	url        string
 	exchange   string
+	appID      string
 	configure  []func(*amqp091.Config)
 	manualAck  bool
 	prefetch   int
@@ -46,6 +47,12 @@ func WithURL(dsn string) Option {
 // consumers of the same topics must use the same name.
 func WithExchange(name string) Option {
 	return func(s *settings) { s.exchange = name }
+}
+
+// WithAppID sets the AppId property of every published message whose
+// GoRabbitPublisherOption.AppId is empty, usually the service name.
+func WithAppID(name string) Option {
+	return func(s *settings) { s.appID = name }
 }
 
 // WithManualAck makes consumers acknowledge each message after its handler

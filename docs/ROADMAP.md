@@ -15,6 +15,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | 5 | Bring gorabbit, gominio, gos3, gomail into line | **Done**: merged in PR #15 |
 | 6 | gorabbit manual ack, concurrency and reconnect | **Done**: merged in PR #18 |
 | 7 | `gopostgres` `SearchPath` for a fixed set of schemas | **Done**: merged in PR #22 |
+| F1 | gorabbit publish properties | **In review**: PR #26 |
 
 Update this table in the PR that changes it.
 
@@ -128,7 +129,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 
 | ID | Item | Breaking? | Status |
 |---|---|---|---|
-| F1 | gorabbit publish properties | No | Open |
+| F1 | gorabbit publish properties | No | Decided, in review (see Status) |
 | F2 | gorabbit `RetryDelay` type | Yes, unless added as a new field | Open |
 | F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
 | F4 | gomail HTML-escaped templates | Output may change | Open |
@@ -143,9 +144,12 @@ Found while reviewing the package guides and the codebase. Each would be its own
 
 ### F1. gorabbit publish properties
 
-`GoRabbitPublisherOption.UserId` and `AppId` are ignored, and messages go out as `text/plain` although the body is JSON (`gorabbit/gorabbit.go`, `amqp.Publishing{ContentType: "text/plain", ...}`).
-- Proposal: set `AppId` and `UserId` on the publishing, and send `application/json` for unencrypted bodies.
-- Open: which content type for encrypted bodies (`application/octet-stream`?). Also note that RabbitMQ rejects a `UserId` that differs from the connection's user, so should it be validated or documented?
+`GoRabbitPublisherOption.UserId` and `AppId` were ignored, and messages went out as `text/plain` although the body is JSON.
+
+Decided with the maintainer (2026-12-20):
+- `ContentType` is `application/json` for a plain body. An encrypted body is base64 text, so it keeps `text/plain`.
+- `AppId` is sent. The new `WithAppID(name)` sets a default for messages that leave it empty.
+- `UserId` is passed through and documented. RabbitMQ accepts it only when it equals the connected user. Otherwise the broker drops the message and closes the channel, and `Publish` still returns nil because it doesn't use publisher confirms. The next publish reopens the channel. Checking it before publishing was rejected, because the username can be hidden in a URL.
 
 ### F2. gorabbit `RetryDelay`
 

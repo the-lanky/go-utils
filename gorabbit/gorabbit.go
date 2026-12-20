@@ -39,9 +39,13 @@ type GoRabbitConsumer struct {
 // GoRabbitPublisherOption is a struct that represents the publisher option.
 // It is used to represent the publisher option.
 type GoRabbitPublisherOption struct {
-	Topic      string
-	Message    any
-	UserId     string
+	Topic   string
+	Message any
+	// UserId is sent as the message's user-id property. RabbitMQ rejects
+	// the publish unless it equals the user the client connected as.
+	UserId string
+	// AppId is sent as the message's app-id property. When empty, the value
+	// from WithAppID is used.
 	AppId      string
 	Retries    int
 	RetryDelay int
@@ -127,9 +131,7 @@ func (r *Client) Publish(
 		if err == nil {
 			var ch *amqp091.Channel
 			if ch, err = r.publishChannel(ctx); err == nil {
-				err = ch.PublishWithContext(ctx, r.settings.exchange, opt.Topic, false, false, amqp091.Publishing{
-					ContentType: "text/plain", MessageId: uid, Body: msg,
-				})
+				err = ch.PublishWithContext(ctx, r.settings.exchange, opt.Topic, false, false, r.publishing(opt, uid, msg))
 			}
 		}
 		if err == nil {
@@ -148,6 +150,26 @@ func (r *Client) Publish(
 		}
 	}
 	return err
+}
+
+// publishing builds the AMQP message for body. An encrypted body is base64
+// text, so only a plain body is labelled as JSON.
+func (r *Client) publishing(opt GoRabbitPublisherOption, id string, body []byte) amqp091.Publishing {
+	contentType := "application/json"
+	if r.withMessageEncryption {
+		contentType = "text/plain"
+	}
+	appID := opt.AppId
+	if appID == "" {
+		appID = r.settings.appID
+	}
+	return amqp091.Publishing{
+		ContentType: contentType,
+		MessageId:   id,
+		AppId:       appID,
+		UserId:      opt.UserId,
+		Body:        body,
+	}
 }
 
 // outcome is how a delivery's handling ended.

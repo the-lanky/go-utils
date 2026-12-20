@@ -28,7 +28,8 @@ type OrderCreated struct {
 func setup(ctx context.Context, app *goapp.App) (*gorabbit.Client, error) {
 	rbt, err := gorabbit.Open(ctx, gorabbit.GoRabbitConfiguration{
 		Host: "localhost", Port: "5672", User: "guest", Password: "guest",
-	}, app.Logger(), gorabbit.WithExchange("orders"), gorabbit.WithManualAck(), gorabbit.WithDeadLetter())
+	}, app.Logger(), gorabbit.WithExchange("orders"), gorabbit.WithAppID("orders-service"),
+		gorabbit.WithManualAck(), gorabbit.WithDeadLetter())
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +84,14 @@ for example the heartbeat or a TLS config.
   `Retries` is the total number of attempts (default 1; unlike gohttp, it
   counts the first try) and `RetryDelay` the wait between them in
   **milliseconds** (default 2000). All attempts share a 10 second limit.
-  `UserId` and `AppId` are currently ignored.
+- **Message properties.** Each message gets a new `MessageId`. `ContentType`
+  is `application/json`, or `text/plain` when the body is encrypted (it is
+  then base64 text). `AppId` comes from the option, or from `WithAppID` when
+  the option's is empty. `UserId` is sent as given; RabbitMQ only accepts it
+  when it equals the user the client connected as. Otherwise the broker drops
+  the message and closes the publishing channel, but `Publish` still returns
+  nil, because it doesn't wait for publisher confirms. The next `Publish`
+  reopens the channel. Leave `UserId` empty unless you need it.
 - **Consume.** Each handler receives the `amqp091.Delivery` with `Body`
   already decrypted. `Consume` uses its own connection and blocks until ctx is
   cancelled; it then stops taking deliveries and waits for running handlers,
@@ -172,6 +180,7 @@ does not detect tampering. Every publisher and consumer must share the same
 |---|---|---|
 | `WithURL(dsn)` | built from the config fields | full AMQP(S) URL, for a virtual host or TLS |
 | `WithExchange(name)` | `exchange` | topic exchange for publishing and consuming |
+| `WithAppID(name)` | empty | `AppId` of published messages that don't set their own |
 | `WithManualAck()` | off | acknowledge after the handler; retry once |
 | `WithPrefetch(n)` | 10 | unacknowledged messages per consumer, with manual ack |
 | `WithDeadLetter()` | off | declare `<exchange>.dlx` and `<queue>.dlq` |
