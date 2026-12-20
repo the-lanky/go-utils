@@ -14,7 +14,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | 4 | `fiber/goauth` + `gohttp` | **Done**: merged in PR #14 |
 | 5 | Bring gorabbit, gominio, gos3, gomail into line | **Done**: merged in PR #15 |
 | 6 | gorabbit manual ack, concurrency and reconnect | **Done**: merged in PR #18 |
-| 7 | `gopostgres` `SearchPath` for a fixed set of schemas | **In review**: PR #22 |
+| 7 | `gopostgres` `SearchPath` for a fixed set of schemas | **Done**: merged in PR #22 |
 
 Update this table in the PR that changes it.
 
@@ -115,7 +115,7 @@ Decided with the maintainer (2026-12-19). Everything is additive except reconnec
   - Publisher: the publishing connection or channel reopens on the next `Publish` or `Ping`, but never after `Close`.
 - **Graceful shutdown:** on cancellation, workers stop taking deliveries, finish and ack the message in hand, and only then is the consumer connection closed. Prefetched but unhandled messages return to the queue.
 
-## 7. `gopostgres` `SearchPath` (in review)
+## 7. `gopostgres` `SearchPath` (merged, PR #22)
 
 Decided with the maintainer (2026-12-20): support a fixed set of schemas in one database, not a schema per tenant chosen per request.
 - New `GoPostgresConfiguration.SearchPath` (`searchPath`), sent as `search_path` on every connection, whether the config uses `URL` or the separate fields. A `search_path` already in `URL` wins.
