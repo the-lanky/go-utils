@@ -45,6 +45,17 @@ Manual acknowledgement, dead-lettering and per-queue concurrency are opt-in
 and change nothing unless you use them. See the
 [gorabbit guide](../gorabbit/README.md#acknowledgement-and-retries).
 
+## Behaviour changes within v3
+
+### gorabbit message properties (next release)
+
+Unencrypted messages are now published with `ContentType: application/json`
+instead of `text/plain`. Encrypted messages keep `text/plain`. If a consumer
+outside go-utils checks the content type, update it. `AppId` and `UserId`
+from `GoRabbitPublisherOption` are now sent, where before they were ignored.
+A `UserId` that doesn't match the connected user makes RabbitMQ drop the
+message, so remove any placeholder value you may have set.
+
 ## Deprecated in v3
 
 These still work, but each package now has an error-returning `Open`, a

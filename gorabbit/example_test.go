@@ -19,7 +19,8 @@ func Example() {
 
 	rbt, err := gorabbit.Open(ctx, gorabbit.GoRabbitConfiguration{
 		Host: "localhost", Port: "5672", User: "guest", Password: "guest",
-	}, app.Logger(), gorabbit.WithExchange("orders"), gorabbit.WithManualAck(), gorabbit.WithDeadLetter())
+	}, app.Logger(), gorabbit.WithExchange("orders"), gorabbit.WithAppID("orders-service"),
+		gorabbit.WithManualAck(), gorabbit.WithDeadLetter())
 	if err != nil {
 		panic(err)
 	}
