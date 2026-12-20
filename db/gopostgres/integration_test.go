@@ -65,6 +65,47 @@ func TestIntegrationPingAndApplicationName(t *testing.T) {
 	}
 }
 
+func TestIntegrationSearchPath(t *testing.T) {
+	admin, _ := openTestDB(t)
+	schema := fmt.Sprintf("gopostgres_sp_%d", time.Now().UnixNano())
+	db := admin.Database()
+	if err := db.Exec("CREATE SCHEMA " + schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Exec("DROP SCHEMA " + schema + " CASCADE") })
+
+	pg, err := Open(context.Background(), false, GoPostgresConfiguration{
+		URL: os.Getenv("GOPOSTGRES_TEST_URL"), SearchPath: schema + ", public",
+		MaximumOpenConnection: 2,
+	}, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pg.Close()
+
+	// An unqualified table lands in the schema.
+	if err := pg.Database().Exec("CREATE TABLE widgets (id int)").Error; err != nil {
+		t.Fatal(err)
+	}
+	var found string
+	if err := db.Raw("SELECT table_schema FROM information_schema.tables WHERE table_name = 'widgets' AND table_schema = ?", schema).Scan(&found).Error; err != nil || found != schema {
+		t.Fatalf("widgets created in %q, want %q (err %v)", found, schema, err)
+	}
+	// Hold two connections at once so both pool connections are checked.
+	ctx := context.Background()
+	for range 2 {
+		conn, err := pg.SQL().Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		var current string
+		if err := conn.QueryRowContext(ctx, "SELECT current_schema()").Scan(&current); err != nil || current != schema {
+			t.Fatalf("current_schema() = %q, want %q (err %v)", current, schema, err)
+		}
+	}
+}
+
 func TestIntegrationWithTransaction(t *testing.T) {
 	pg, table := openTestDB(t)
 	db, ctx := pg.Database(), context.Background()

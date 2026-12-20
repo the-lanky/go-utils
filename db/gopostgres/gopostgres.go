@@ -34,14 +34,18 @@ type GoPostgres interface {
 type GoPostgresConfiguration struct {
 	// URL, when set, is used instead of the individual fields. It may be a
 	// postgres:// URL or a "key=value" connection string.
-	URL                   string        `mapstructure:"url"`
-	Host                  string        `mapstructure:"host"`
-	Port                  string        `mapstructure:"port"`
-	User                  string        `mapstructure:"user"`
-	Password              string        `mapstructure:"password"`
-	Database              string        `mapstructure:"database"`
-	SSLMode               string        `mapstructure:"sslMode"`
-	ApplicationName       string        `mapstructure:"applicationName"`
+	URL             string `mapstructure:"url"`
+	Host            string `mapstructure:"host"`
+	Port            string `mapstructure:"port"`
+	User            string `mapstructure:"user"`
+	Password        string `mapstructure:"password"`
+	Database        string `mapstructure:"database"`
+	SSLMode         string `mapstructure:"sslMode"`
+	ApplicationName string `mapstructure:"applicationName"`
+	// SearchPath sets the schema search path for every connection in the
+	// pool, in Postgres syntax: "billing" or "billing, public". Tables
+	// without a schema in their name are looked up here.
+	SearchPath            string        `mapstructure:"searchPath"`
 	ConnectTimeout        time.Duration `mapstructure:"connectTimeout"`
 	MaximumIdleConnection int           `mapstructure:"maximumIdleConnection"`
 	MaximumOpenConnection int           `mapstructure:"maximumOpenConnection"`
@@ -234,6 +238,9 @@ func buildDSN(c GoPostgresConfiguration) (string, error) {
 	if v := strings.TrimSpace(c.ApplicationName); v != "" {
 		extra["application_name"] = v
 	}
+	if v := strings.TrimSpace(c.SearchPath); v != "" {
+		extra["search_path"] = v
+	}
 
 	if raw := strings.TrimSpace(c.URL); raw != "" {
 		if strings.HasPrefix(raw, "postgres://") || strings.HasPrefix(raw, "postgresql://") {
@@ -251,7 +258,7 @@ func buildDSN(c GoPostgresConfiguration) (string, error) {
 			return u.String(), nil
 		}
 		// "key=value" connection string.
-		for _, k := range []string{"connect_timeout", "application_name"} {
+		for _, k := range []string{"connect_timeout", "application_name", "search_path"} {
 			if v, ok := extra[k]; ok && !strings.Contains(raw, k+"=") {
 				raw += " " + k + "=" + quoteValue(v)
 			}
