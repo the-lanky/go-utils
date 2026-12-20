@@ -15,7 +15,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | 5 | Bring gorabbit, gominio, gos3, gomail into line | **Done**: merged in PR #15 |
 | 6 | gorabbit manual ack, concurrency and reconnect | **Done**: merged in PR #18 |
 | 7 | `gopostgres` `SearchPath` for a fixed set of schemas | **Done**: merged in PR #22 |
-| F1 | gorabbit publish properties | **In review**: PR #26 |
+| F1 | gorabbit publish properties | **Done**: merged in PR #26 |
 
 Update this table in the PR that changes it.
 
@@ -129,7 +129,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 
 | ID | Item | Breaking? | Status |
 |---|---|---|---|
-| F1 | gorabbit publish properties | No | Decided, in review (see Status) |
+| F1 | gorabbit publish properties | No | **Done** (PR #26) |
 | F2 | gorabbit `RetryDelay` type | Yes, unless added as a new field | Open |
 | F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
 | F4 | gomail HTML-escaped templates | Output may change | Open |
@@ -142,7 +142,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 3. F2: needs an API decision.
 4. F3: needs a migration plan.
 
-### F1. gorabbit publish properties
+### F1. gorabbit publish properties (merged, PR #26)
 
 `GoRabbitPublisherOption.UserId` and `AppId` were ignored, and messages went out as `text/plain` although the body is JSON.
 
