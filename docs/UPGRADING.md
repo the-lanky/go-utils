@@ -88,8 +88,23 @@ your own pace; the old one stays until a major version.
 | gopostgres | `SetupPostgreTransaction`, `GetPostgreTransaction`, `GoTransaction`, `GoPostgresTransaction` | `Transaction`, `NewGoPostgresTransaction` |
 | gominio | `InitGoMinio`, `GoMinioClient` | `Open` and keep the `*Client` |
 | gos3 | `InitGoS3`, `GoS3Client` | `Open` and keep the `*Client` |
-| gomail | `Init`, `NewEmail`, `SendMailOption.LoadTemplate`, `SendMail` | `Open`, `Message`, `Mailer.RenderTemplate`, `Mailer.Send` |
+| gomail | `Init`, `NewEmail`, `SendMailOption.LoadTemplate`, `SendMail` | `Open`, `Message`, `Mailer.RenderHTMLTemplate`, `Mailer.Send` |
+| gomail | `Mailer.RenderTemplate` (next release) | `Mailer.RenderHTMLTemplate`, which HTML-escapes values (see below) |
 | gorabbit | `New`, `GoRabbit`, `Listen` | `Open`, `*Client`, `Consume` in a `goapp.Background` worker |
+
+### Moving from RenderTemplate to RenderHTMLTemplate
+
+`RenderTemplate` uses `text/template` and inserts values as they are.
+`RenderHTMLTemplate` uses `html/template`, so a value like `<b>` arrives as
+`&lt;b&gt;`. Check these when you switch:
+
+- Values that hold trusted markup must be passed as `template.HTML`.
+- Values inside `style="..."` or `href="..."` that `html/template` can't
+  prove safe become `ZgotmplZ`. Pass trusted ones as `template.CSS` or
+  `template.URL`.
+- HTML comments are removed from the output.
+- Template names must be relative slash-separated paths inside the template
+  root: `../` and absolute paths are rejected.
 
 ## Upgrading from v1
 
