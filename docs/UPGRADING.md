@@ -56,6 +56,26 @@ from `GoRabbitPublisherOption` are now sent, where before they were ignored.
 A `UserId` that doesn't match the connected user makes RabbitMQ drop the
 message, so remove any placeholder value you may have set.
 
+### Nil-logger fallbacks follow one rule (next release)
+
+Every package given a nil logger now builds it with `gologger.Fallback`, so
+all fallbacks use the same defaults: coloured text at Debug level, plus the
+daily file in `logs/`. goapp and gopostgres still take production mode from
+their config. Two fallbacks change:
+
+- **goredis** no longer forces production JSON at Info level.
+- **gohttp** now writes the daily file like the others. Before, it logged to
+  stdout only.
+
+To keep every fallback on stdout, or to switch them to JSON, call
+`gologger.SetFallback` once in `main`, before opening clients:
+
+```go
+gologger.SetFallback(gologger.SetFileOutput(false), gologger.SetIsProduction(true))
+```
+
+Packages that are given a logger are not affected.
+
 ## Deprecated in v3
 
 These still work, but each package now has an error-returning `Open`, a

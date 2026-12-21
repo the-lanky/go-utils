@@ -304,10 +304,7 @@ func quoteValue(v string) string {
 }
 
 func defaultLogger(isProduction bool) *zap.Logger {
-	return gologger.NewLogger(
-		gologger.SetIsProduction(isProduction),
-		gologger.SetServiceName("GoPostgres Database"),
-	)
+	return gologger.Fallback("GoPostgres Database", gologger.SetIsProduction(isProduction))
 }
 
 func orDefault[T comparable](v, def T) T {

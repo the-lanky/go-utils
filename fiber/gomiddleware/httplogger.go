@@ -36,9 +36,7 @@ type HttpResponseLog struct {
 // those defaults (see gologger.HTTPOption).
 func HttpLogger(log *zap.Logger, opts ...gologger.HTTPOption) fiber.Handler {
 	if log == nil {
-		log = gologger.NewLogger(
-			gologger.SetServiceName("HttpLogger"),
-		)
+		log = gologger.Fallback("HttpLogger")
 	}
 	log = log.Named("HttpLogger")
 

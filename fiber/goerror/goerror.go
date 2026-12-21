@@ -14,9 +14,7 @@ import (
 // gologger.HTTPOption).
 func NewErrorHandler(log *zap.Logger, opts ...gologger.HTTPOption) func(c fiber.Ctx, err error) error {
 	if log == nil {
-		log = gologger.NewLogger(
-			gologger.SetServiceName("GoError"),
-		)
+		log = gologger.Fallback("GoError")
 	}
 	log = log.Named("GoError")
 	fn := func(c fiber.Ctx, err error) error {

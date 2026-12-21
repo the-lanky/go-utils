@@ -141,10 +141,7 @@ type rds struct {
 // Open connects and pings Redis, returning an error instead of exiting.
 func Open(ctx context.Context, conf GoRedisConfig, log *zap.Logger, opts ...Option) (GoRedis, error) {
 	if log == nil {
-		log = gologger.NewLogger(
-			gologger.SetIsProduction(true),
-			gologger.SetServiceName("GoRedis"),
-		)
+		log = gologger.Fallback("GoRedis")
 	}
 	log = log.Named("GoRedis")
 	var s settings
@@ -180,10 +177,7 @@ func Open(ctx context.Context, conf GoRedisConfig, log *zap.Logger, opts ...Opti
 // New is Open with a 5 second timeout that stops the program on failure.
 func New(conf GoRedisConfig, log *zap.Logger, withDebug bool) GoRedis {
 	if log == nil {
-		log = gologger.NewLogger(
-			gologger.SetIsProduction(true),
-			gologger.SetServiceName("GoRedis"),
-		)
+		log = gologger.Fallback("GoRedis")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

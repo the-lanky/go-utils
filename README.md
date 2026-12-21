@@ -163,6 +163,9 @@ Each package has its own guide. Pick only the ones you need.
   `goapp.Register` can health-check and close them.
 - **Logging.** The `*zap.Logger` argument is optional. With `nil`, a package
   builds its own logger and never replaces your global `gologger.Logger`.
+  `gologger.SetFallback(...)` configures those loggers, for example
+  `SetFileOutput(false)` to keep them on stdout (see
+  [gologger](gologger/README.md#fallback-loggers)).
 - **Request IDs.** Pass `c.Context()` from Fiber handlers down to these
   packages and their logs carry the `requestId` set by `gomiddleware.RequestID`.
 - **Configuration.** Config structs carry `mapstructure` tags, so

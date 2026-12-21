@@ -86,7 +86,7 @@ func New(ctx context.Context, conf GoMinioConfig, log *zap.Logger, opts ...Optio
 
 func baseLogger(log *zap.Logger) *zap.Logger {
 	if log == nil {
-		return gologger.NewLogger(gologger.SetServiceName("GoMinio"))
+		return gologger.Fallback("GoMinio")
 	}
 	return log
 }

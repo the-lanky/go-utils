@@ -64,7 +64,7 @@ func New(db *sql.DB, files fs.FS, log *zap.Logger, opts ...Option) (*Migrator, e
 		return nil, err
 	}
 	if log == nil {
-		log = gologger.NewLogger(gologger.SetServiceName("GoMigrate"))
+		log = gologger.Fallback("GoMigrate")
 	}
 	m := &Migrator{db: db, fs: files, log: log.Named("GoMigrate"), opts: cfg}
 	if _, err := m.source(cfg.dir); err != nil {

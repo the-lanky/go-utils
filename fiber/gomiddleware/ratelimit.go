@@ -53,7 +53,7 @@ func RateLimit(limiter RateLimiter, cfg RateLimitConfig) fiber.Handler {
 		cfg.KeyFunc = func(c fiber.Ctx) string { return c.IP() }
 	}
 	if cfg.Log == nil {
-		cfg.Log = gologger.NewLogger(gologger.SetServiceName("RateLimit"))
+		cfg.Log = gologger.Fallback("RateLimit")
 	}
 	log := cfg.Log.Named("RateLimit").With(zap.String("limiter", cfg.Name))
 

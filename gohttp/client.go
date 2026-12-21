@@ -89,7 +89,7 @@ func New(cfg Config, log *zap.Logger, opts ...Option) (*Client, error) {
 	cfg.Headers = nil
 
 	if log == nil {
-		log = gologger.NewLogger(gologger.SetServiceName("GoHTTP"), gologger.SetFileOutput(false))
+		log = gologger.Fallback("GoHTTP")
 	}
 	c := &Client{
 		http: &http.Client{
