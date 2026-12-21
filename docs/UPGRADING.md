@@ -76,6 +76,13 @@ gologger.SetFallback(gologger.SetFileOutput(false), gologger.SetIsProduction(tru
 
 Packages that are given a logger are not affected.
 
+### gorabbit encode errors are not retried (next release)
+
+`Publish` used to retry a message that couldn't be encoded to JSON or
+encrypted, waiting between attempts although every attempt failed the same
+way. It now returns that error at once, wrapped as `gorabbit: encode
+message: ...`.
+
 ## Deprecated in v3
 
 These still work, but each package now has an error-returning `Open`, a
@@ -91,6 +98,7 @@ your own pace; the old one stays until a major version.
 | gomail | `Init`, `NewEmail`, `SendMailOption.LoadTemplate`, `SendMail` | `Open`, `Message`, `Mailer.RenderHTMLTemplate`, `Mailer.Send` |
 | gomail | `Mailer.RenderTemplate` (next release) | `Mailer.RenderHTMLTemplate`, which HTML-escapes values (see below) |
 | gorabbit | `New`, `GoRabbit`, `Listen` | `Open`, `*Client`, `Consume` in a `goapp.Background` worker |
+| gorabbit | `GoRabbitPublisherOption.RetryDelay` (next release) | `RetryInterval`, a `time.Duration` (`RetryDelay: 500` becomes `RetryInterval: 500 * time.Millisecond`) |
 
 ### Moving from RenderTemplate to RenderHTMLTemplate
 

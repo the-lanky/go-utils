@@ -15,6 +15,7 @@ package example
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/rabbitmq/amqp091-go"
 	"github.com/the-lanky/go-utils/v3/goapp"
@@ -53,7 +54,7 @@ func setup(ctx context.Context, app *goapp.App) (*gorabbit.Client, error) {
 func publishOrder(ctx context.Context, rbt *gorabbit.Client, id string) error {
 	return rbt.Publish(ctx, gorabbit.GoRabbitPublisherOption{
 		Topic: "order.created", Message: OrderCreated{ID: id},
-		Retries: 3, RetryDelay: 500, // milliseconds
+		Retries: 3, RetryInterval: 500 * time.Millisecond, // 3 attempts in all
 	})
 }
 ```
@@ -81,9 +82,12 @@ for example the heartbeat or a TLS config.
   must use the same name. Publishers send to that exchange, so it must exist
   (start a consumer first, or declare it yourself).
 - **Publish.** The message is encoded as JSON and, with a `Secret`, encrypted.
-  `Retries` is the total number of attempts (default 1; unlike gohttp, it
-  counts the first try) and `RetryDelay` the wait between them in
-  **milliseconds** (default 2000). All attempts share a 10 second limit.
+  `Retries` is the total number of attempts, the first one included
+  (default 1). This matches gopostgres; gohttp counts only the extra ones.
+  `RetryInterval` is the wait between attempts (default 2s). All attempts
+  and waits share the publish timeout, 10 seconds unless you change it with
+  `WithPublishTimeout(d)`; `0` leaves only your context's deadline. A message
+  that can't be encoded to JSON or encrypted fails at once, without retries.
 - **Message properties.** Each message gets a new `MessageId`. `ContentType`
   is `application/json`, or `text/plain` when the body is encrypted (it is
   then base64 text). `AppId` comes from the option, or from `WithAppID` when
@@ -185,6 +189,7 @@ does not detect tampering. Every publisher and consumer must share the same
 | `WithPrefetch(n)` | 10 | unacknowledged messages per consumer, with manual ack |
 | `WithDeadLetter()` | off | declare `<exchange>.dlx` and `<queue>.dlq` |
 | `WithoutReconnect()` | reconnect on | fail instead of reconnecting |
+| `WithPublishTimeout(d)` | 10s | time limit for all attempts of one `Publish`; `0` = only the caller's context |
 | `WithAMQPConfig(fn)` | none | adjust the driver config, e.g. heartbeat or TLS |
 
 ## Lifecycle
@@ -199,3 +204,6 @@ and channel; after a reconnect they are new objects, so don't keep them.
 
 `New`, `Listen` and the `GoRabbit` interface still work, without manual ack
 or reconnect. Use `Open`, `Consume` and `*gorabbit.Client` instead.
+
+`GoRabbitPublisherOption.RetryDelay` (an `int` in milliseconds) still works.
+Use `RetryInterval`, a `time.Duration`; it wins when both are set.

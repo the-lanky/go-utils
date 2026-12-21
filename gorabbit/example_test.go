@@ -3,6 +3,7 @@ package gorabbit_test
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/rabbitmq/amqp091-go"
 	"github.com/the-lanky/go-utils/v3/goapp"
@@ -41,7 +42,7 @@ func Example() {
 
 	_ = rbt.Publish(ctx, gorabbit.GoRabbitPublisherOption{
 		Topic: "order.created", Message: OrderCreated{ID: "A-1"},
-		Retries: 3, RetryDelay: 500, // milliseconds
+		Retries: 3, RetryInterval: 500 * time.Millisecond, // 3 attempts in all
 	})
 }
 

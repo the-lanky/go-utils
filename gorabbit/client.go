@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	openTimeout         = 30 * time.Second
-	defaultPrefetch     = 10
-	defaultReconnectMin = time.Second
-	defaultReconnectMax = 30 * time.Second
+	openTimeout           = 30 * time.Second
+	defaultPrefetch       = 10
+	defaultReconnectMin   = time.Second
+	defaultReconnectMax   = 30 * time.Second
+	defaultPublishTimeout = 10 * time.Second
 )
 
 type settings struct {
@@ -32,6 +33,8 @@ type settings struct {
 	reconnect  bool
 	// reconnectMin and reconnectMax bound the consumer's redial backoff.
 	reconnectMin, reconnectMax time.Duration
+	// publishTimeout limits all attempts of one Publish; 0 means no limit.
+	publishTimeout time.Duration
 }
 
 // Option customizes Open.
@@ -88,6 +91,13 @@ func WithoutReconnect() Option {
 	return func(s *settings) { s.reconnect = false }
 }
 
+// WithPublishTimeout sets the time limit shared by all attempts of one
+// Publish call, retry waits included. The default is 10 seconds; 0 means
+// only the caller's context limits it.
+func WithPublishTimeout(d time.Duration) Option {
+	return func(s *settings) { s.publishTimeout = d }
+}
+
 // withReconnectBackoff changes the consumer redial backoff, for tests.
 func withReconnectBackoff(min, max time.Duration) Option {
 	return func(s *settings) { s.reconnectMin, s.reconnectMax = min, max }
@@ -112,6 +122,7 @@ func Open(ctx context.Context, cfg GoRabbitConfiguration, log *zap.Logger, opts 
 	s := settings{
 		url: dsn.String(), exchange: defaultExchange, prefetch: defaultPrefetch, reconnect: true,
 		reconnectMin: defaultReconnectMin, reconnectMax: defaultReconnectMax,
+		publishTimeout: defaultPublishTimeout,
 	}
 	for _, opt := range opts {
 		opt(&s)
@@ -127,6 +138,9 @@ func Open(ctx context.Context, cfg GoRabbitConfiguration, log *zap.Logger, opts 
 	}
 	if s.reconnectMin <= 0 || s.reconnectMax < s.reconnectMin {
 		return nil, errors.New("gorabbit: invalid reconnect backoff")
+	}
+	if s.publishTimeout < 0 {
+		return nil, errors.New("gorabbit: publish timeout must be nonnegative")
 	}
 	conn, channel, _, err := s.connect(ctx)
 	if err != nil {

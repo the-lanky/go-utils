@@ -19,6 +19,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F6 | Remove empty placeholder packages | **Done**: merged in PR #28 |
 | F5 | Nil-logger fallbacks: `gologger.Fallback` + `SetFallback` | **Done**: merged in PR #30 |
 | F4 | gomail `RenderHTMLTemplate`, embedded templates, layouts, funcs, cache | **Done**: merged in PR #32 |
+| F2 | gorabbit `RetryInterval`, `WithPublishTimeout`, no retry on encode errors | **In review**: branch `feature/gorabbit-retry-interval` |
 
 Update this table in the PR that changes it.
 
@@ -133,7 +134,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 | ID | Item | Breaking? | Status |
 |---|---|---|---|
 | F1 | gorabbit publish properties | No | **Done** (PR #26) |
-| F2 | gorabbit `RetryDelay` type | Yes, unless added as a new field | Open |
+| F2 | gorabbit `RetryDelay` type | No (new field; old one deprecated) | Decided, in review (see Status) |
 | F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
 | F4 | gomail HTML-escaped templates | No (new method; old one deprecated) | **Done** (PR #32) |
 | F5 | Nil-logger defaults | Small behaviour change | **Done** (PR #30) |
@@ -156,9 +157,13 @@ Decided with the maintainer (2026-12-20):
 
 ### F2. gorabbit `RetryDelay`
 
-An `int` in milliseconds, and `Retries` counts the first attempt (gohttp's doesn't).
-- Proposal: add a `RetryBackoff time.Duration` field that wins when it's set, and deprecate `RetryDelay`. That way the change isn't breaking.
-- Open: keep the meaning of `Retries` and document it, or add a new field that counts retries only?
+`RetryDelay` was an `int` in milliseconds, and `Retries` counts the first attempt (gohttp's doesn't). Publish also retried messages that could never be encoded, and all attempts shared a fixed 10 second limit.
+
+Decided with the maintainer (2026-12-21):
+- New `GoRabbitPublisherOption.RetryInterval time.Duration`: the same fixed wait as before (default 2s), named like gopostgres's `RetryInterval`. `RetryDelay` is deprecated and still works; `RetryInterval` wins when both are set. Exponential backoff was not chosen.
+- `Retries` keeps its meaning (total attempts, like gopostgres) and is documented on the field.
+- A JSON or encryption error is returned at once instead of being retried.
+- New `WithPublishTimeout(d)` on `Open`: the limit for all attempts of one `Publish`. Default 10s; `0` leaves only the caller's context.
 
 ### F3. Authenticated encryption
 
