@@ -19,7 +19,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F6 | Remove empty placeholder packages | **Done**: merged in PR #28 |
 | F5 | Nil-logger fallbacks: `gologger.Fallback` + `SetFallback` | **Done**: merged in PR #30 |
 | F4 | gomail `RenderHTMLTemplate`, embedded templates, layouts, funcs, cache | **Done**: merged in PR #32 |
-| F2 | gorabbit `RetryInterval`, `WithPublishTimeout`, no retry on encode errors | **In review**: PR #34 |
+| F2 | gorabbit `RetryInterval`, `WithPublishTimeout`, no retry on encode errors | **Done**: merged in PR #34 |
 
 Update this table in the PR that changes it.
 
@@ -134,7 +134,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 | ID | Item | Breaking? | Status |
 |---|---|---|---|
 | F1 | gorabbit publish properties | No | **Done** (PR #26) |
-| F2 | gorabbit `RetryDelay` type | No (new field; old one deprecated) | In review (PR #34) |
+| F2 | gorabbit `RetryDelay` type | No (new field; old one deprecated) | **Done** (PR #34) |
 | F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
 | F4 | gomail HTML-escaped templates | No (new method; old one deprecated) | **Done** (PR #32) |
 | F5 | Nil-logger defaults | Small behaviour change | **Done** (PR #30) |
@@ -155,7 +155,7 @@ Decided with the maintainer (2026-12-20):
 - `AppId` is sent. The new `WithAppID(name)` sets a default for messages that leave it empty.
 - `UserId` is passed through and documented. RabbitMQ accepts it only when it equals the connected user. Otherwise the broker drops the message and closes the channel, and `Publish` still returns nil because it doesn't use publisher confirms. The next publish reopens the channel. Checking it before publishing was rejected, because the username can be hidden in a URL.
 
-### F2. gorabbit `RetryDelay`
+### F2. gorabbit `RetryDelay` (merged, PR #34)
 
 `RetryDelay` was an `int` in milliseconds, and `Retries` counts the first attempt (gohttp's doesn't). Publish also retried messages that could never be encoded, and all attempts shared a fixed 10 second limit.
 
