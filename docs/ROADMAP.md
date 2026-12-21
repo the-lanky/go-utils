@@ -17,7 +17,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | 7 | `gopostgres` `SearchPath` for a fixed set of schemas | **Done**: merged in PR #22 |
 | F1 | gorabbit publish properties | **Done**: merged in PR #26 |
 | F6 | Remove empty placeholder packages | **Done**: merged in PR #28 |
-| F5 | Nil-logger fallbacks: `gologger.Fallback` + `SetFallback` | **In review**: PR #30 |
+| F5 | Nil-logger fallbacks: `gologger.Fallback` + `SetFallback` | **Done**: merged in PR #30 |
 
 Update this table in the PR that changes it.
 
@@ -135,7 +135,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 | F2 | gorabbit `RetryDelay` type | Yes, unless added as a new field | Open |
 | F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
 | F4 | gomail HTML-escaped templates | Output may change | Open |
-| F5 | Nil-logger defaults | Small behaviour change | In review (PR #30) |
+| F5 | Nil-logger defaults | Small behaviour change | **Done** (PR #30) |
 | F6 | Empty placeholder packages | No | **Done** (PR #28) |
 
 **Suggested order:**
@@ -171,7 +171,7 @@ goencrypt and gorabbit use AES-CFB without authentication (`goencrypt/goencrypt.
 - Proposal: add `RenderHTMLTemplate` (or an option) built on `html/template`, document it as the safe choice, and keep `RenderTemplate` as it is.
 - Open: switch the default in the next major?
 
-### F5. Nil-logger defaults
+### F5. Nil-logger defaults (merged, PR #30)
 
 A package given a nil logger called `gologger.NewLogger`, which writes to `logs/` by default. In containers that is a surprising side effect. The fallbacks also disagreed: goredis forced production JSON, gohttp turned files off, and the rest used development defaults.
 
