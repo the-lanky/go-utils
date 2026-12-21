@@ -16,7 +16,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | 6 | gorabbit manual ack, concurrency and reconnect | **Done**: merged in PR #18 |
 | 7 | `gopostgres` `SearchPath` for a fixed set of schemas | **Done**: merged in PR #22 |
 | F1 | gorabbit publish properties | **Done**: merged in PR #26 |
-| F6 | Remove empty placeholder packages | **In review**: PR #28 |
+| F6 | Remove empty placeholder packages | **Done**: merged in PR #28 |
 
 Update this table in the PR that changes it.
 
@@ -135,7 +135,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 | F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
 | F4 | gomail HTML-escaped templates | Output may change | Open |
 | F5 | Nil-logger defaults | Behaviour change | Open |
-| F6 | Empty placeholder packages | No | In review (PR #28) |
+| F6 | Empty placeholder packages | No | **Done** (PR #28) |
 
 **Suggested order:**
 1. F1 and F6: small and safe.
@@ -176,7 +176,7 @@ A package given a nil logger calls `gologger.NewLogger`, which writes to `logs/`
 - Proposal: build the fallback logger with stdout only (no file).
 - Open: is this a fix (patch release) or a behaviour change that needs an option?
 
-### F6. Empty placeholder packages
+### F6. Empty placeholder packages (merged, PR #28)
 
 `constant/`, `db/gomongo/` and `gostringy/` contained only a `.gitkeep`, and nothing referenced them. They suggested packages that don't exist.
 
