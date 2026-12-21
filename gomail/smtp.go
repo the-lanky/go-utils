@@ -23,6 +23,7 @@ type Mailer struct {
 	dialer  mail.Dialer
 	timeout time.Duration
 	log     *zap.Logger
+	tmpl    templates
 }
 
 // Option customizes Open.
@@ -81,7 +82,10 @@ func (m *Mailer) Dialer() mail.Dialer {
 	return dialer
 }
 
-// RenderTemplate renders a template in the configured template directory.
+// RenderTemplate renders a template in the configured template directory
+// with text/template, which does not escape values for HTML.
+//
+// Deprecated: use RenderHTMLTemplate, which escapes values.
 func (m *Mailer) RenderTemplate(name string, data any) (string, error) {
 	return renderTemplate(m.conf.RootTemplate, name, data)
 }

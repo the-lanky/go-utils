@@ -18,6 +18,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F1 | gorabbit publish properties | **Done**: merged in PR #26 |
 | F6 | Remove empty placeholder packages | **Done**: merged in PR #28 |
 | F5 | Nil-logger fallbacks: `gologger.Fallback` + `SetFallback` | **Done**: merged in PR #30 |
+| F4 | gomail `RenderHTMLTemplate`, embedded templates, layouts, funcs, cache | **In review**: PR #32 |
 
 Update this table in the PR that changes it.
 
@@ -134,7 +135,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 | F1 | gorabbit publish properties | No | **Done** (PR #26) |
 | F2 | gorabbit `RetryDelay` type | Yes, unless added as a new field | Open |
 | F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
-| F4 | gomail HTML-escaped templates | Output may change | Open |
+| F4 | gomail HTML-escaped templates | No (new method; old one deprecated) | In review (PR #32) |
 | F5 | Nil-logger defaults | Small behaviour change | **Done** (PR #30) |
 | F6 | Empty placeholder packages | No | **Done** (PR #28) |
 
@@ -167,9 +168,16 @@ goencrypt and gorabbit use AES-CFB without authentication (`goencrypt/goencrypt.
 
 ### F4. gomail templates
 
-`RenderTemplate` uses `text/template` (`gomail/mail.go`), so values are not HTML-escaped. `html/template` would escape them but may change output for existing templates.
-- Proposal: add `RenderHTMLTemplate` (or an option) built on `html/template`, document it as the safe choice, and keep `RenderTemplate` as it is.
-- Open: switch the default in the next major?
+`RenderTemplate` used `text/template` (`gomail/mail.go`), so values were not HTML-escaped, although every message body is sent as HTML. It also re-read the file on every call, read only from disk, and parsed a single file.
+
+Decided with the maintainer (2026-12-21):
+- New `Mailer.RenderHTMLTemplate(name, data)` on `html/template`. `RenderTemplate` is deprecated but unchanged (and so is the legacy `LoadTemplate`). It can be removed in the next major.
+- New `Open` options, used only by `RenderHTMLTemplate`:
+  - `WithTemplateFS(fsys)` reads from an `fs.FS` such as `embed.FS`. A non-empty `RootTemplate` is a directory inside it. Without the option, templates come from the `RootTemplate` directory on disk.
+  - `WithTemplateLayouts(globs...)`: layout and partial files parsed with every page, before the page, so the page's `{{define}}` blocks win. The page is executed.
+  - `WithTemplateFuncs(FuncMap)`.
+  - `WithTemplateCache()`: parse once and reuse. **Off by default**, so template edits show up without a restart.
+- Template names must be clean relative paths (`fs.ValidPath`).
 
 ### F5. Nil-logger defaults (merged, PR #30)
 

@@ -55,7 +55,7 @@ func NewEmail(subject string, to []string, from string, attachments []string) *S
 
 // LoadTemplate renders an HTML body using the legacy template directory.
 //
-// Deprecated: use Mailer.RenderTemplate.
+// Deprecated: use Mailer.RenderHTMLTemplate.
 func (o *SendMailOption) LoadTemplate(templateName string, data any) error {
 	root := ""
 	if m := defaultMailer.Load(); m != nil {
