@@ -18,7 +18,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F1 | gorabbit publish properties | **Done**: merged in PR #26 |
 | F6 | Remove empty placeholder packages | **Done**: merged in PR #28 |
 | F5 | Nil-logger fallbacks: `gologger.Fallback` + `SetFallback` | **Done**: merged in PR #30 |
-| F4 | gomail `RenderHTMLTemplate`, embedded templates, layouts, funcs, cache | **In review**: branch `feature/gomail-html-templates` |
+| F4 | gomail `RenderHTMLTemplate`, embedded templates, layouts, funcs, cache | **In review**: PR #32 |
 
 Update this table in the PR that changes it.
 
@@ -135,7 +135,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 | F1 | gorabbit publish properties | No | **Done** (PR #26) |
 | F2 | gorabbit `RetryDelay` type | Yes, unless added as a new field | Open |
 | F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
-| F4 | gomail HTML-escaped templates | No (new method; old one deprecated) | Decided, in review (see Status) |
+| F4 | gomail HTML-escaped templates | No (new method; old one deprecated) | In review (PR #32) |
 | F5 | Nil-logger defaults | Small behaviour change | **Done** (PR #30) |
 | F6 | Empty placeholder packages | No | **Done** (PR #28) |
 
