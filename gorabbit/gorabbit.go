@@ -46,9 +46,32 @@ type GoRabbitPublisherOption struct {
 	UserId string
 	// AppId is sent as the message's app-id property. When empty, the value
 	// from WithAppID is used.
-	AppId      string
-	Retries    int
+	AppId string
+	// Retries is the total number of attempts, the first one included, as
+	// in gopostgres (gohttp counts only the extra ones). 0 or 1 means one
+	// try. All attempts share the publish timeout (see WithPublishTimeout).
+	Retries int
+	// RetryInterval is the wait between attempts. Default: 2 seconds.
+	RetryInterval time.Duration
+	// RetryDelay is the wait between attempts in milliseconds. RetryInterval
+	// wins when both are set.
+	//
+	// Deprecated: use RetryInterval.
 	RetryDelay int
+}
+
+const defaultRetryInterval = 2 * time.Second
+
+// retryInterval returns the wait between publish attempts.
+func (o GoRabbitPublisherOption) retryInterval() time.Duration {
+	switch {
+	case o.RetryInterval > 0:
+		return o.RetryInterval
+	case o.RetryDelay > 0:
+		return time.Duration(o.RetryDelay) * time.Millisecond
+	default:
+		return defaultRetryInterval
+	}
 }
 
 // Publisher is an interface that defines the methods for the publisher.
@@ -104,35 +127,39 @@ func (r *Client) Publish(
 		return errors.New("message is required")
 	}
 
-	attempts, interval := max(opt.Retries, 1), 2*time.Second
-	if opt.RetryDelay > 0 {
-		interval = time.Duration(opt.RetryDelay) * time.Millisecond
-	}
+	attempts, interval := max(opt.Retries, 1), opt.retryInterval()
 	uid := uuid.New().String()
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+	if r.settings.publishTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, r.settings.publishTimeout)
+		defer cancel()
+	}
 
+	if r.conf.Debug {
+		log.Debug("message payload", zap.String("messageId", uid), zap.Any("message", opt.Message))
+	}
+	// Encoding fails the same way on every attempt, so it is not retried.
+	var msg []byte
 	var err error
+	if r.withMessageEncryption {
+		msg, err = r.cr.encrypt(opt.Message)
+	} else {
+		msg, err = r.cr.toBytes(opt.Message)
+	}
+	if err != nil {
+		log.Error("encode message failed", zap.String("messageId", uid), zap.Error(err))
+		return fmt.Errorf("gorabbit: encode message: %w", err)
+	}
+
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		log.Info("publishing topic", zap.Int("attempt", attempt), zap.String("messageId", uid), zap.String("topic", opt.Topic))
-		if r.conf.Debug {
-			log.Debug("message payload", zap.String("messageId", uid), zap.Any("message", opt.Message))
-		}
 
-		var msg []byte
-		if r.withMessageEncryption {
-			msg, err = r.cr.encrypt(opt.Message)
-		} else {
-			msg, err = r.cr.toBytes(opt.Message)
-		}
-		if err == nil {
-			var ch *amqp091.Channel
-			if ch, err = r.publishChannel(ctx); err == nil {
-				err = ch.PublishWithContext(ctx, r.settings.exchange, opt.Topic, false, false, r.publishing(opt, uid, msg))
-			}
+		var ch *amqp091.Channel
+		if ch, err = r.publishChannel(ctx); err == nil {
+			err = ch.PublishWithContext(ctx, r.settings.exchange, opt.Topic, false, false, r.publishing(opt, uid, msg))
 		}
 		if err == nil {
 			log.Info("message published", zap.String("messageId", uid))
