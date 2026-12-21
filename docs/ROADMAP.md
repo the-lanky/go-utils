@@ -18,7 +18,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F1 | gorabbit publish properties | **Done**: merged in PR #26 |
 | F6 | Remove empty placeholder packages | **Done**: merged in PR #28 |
 | F5 | Nil-logger fallbacks: `gologger.Fallback` + `SetFallback` | **Done**: merged in PR #30 |
-| F4 | gomail `RenderHTMLTemplate`, embedded templates, layouts, funcs, cache | **In review**: PR #32 |
+| F4 | gomail `RenderHTMLTemplate`, embedded templates, layouts, funcs, cache | **Done**: merged in PR #32 |
 
 Update this table in the PR that changes it.
 
@@ -135,7 +135,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 | F1 | gorabbit publish properties | No | **Done** (PR #26) |
 | F2 | gorabbit `RetryDelay` type | Yes, unless added as a new field | Open |
 | F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
-| F4 | gomail HTML-escaped templates | No (new method; old one deprecated) | In review (PR #32) |
+| F4 | gomail HTML-escaped templates | No (new method; old one deprecated) | **Done** (PR #32) |
 | F5 | Nil-logger defaults | Small behaviour change | **Done** (PR #30) |
 | F6 | Empty placeholder packages | No | **Done** (PR #28) |
 
@@ -166,7 +166,7 @@ goencrypt and gorabbit use AES-CFB without authentication (`goencrypt/goencrypt.
 - Proposal: AES-GCM with a version prefix byte. Decrypt reads both formats, and encrypting with GCM is opt-in at first (for example `WithAEAD()`), so publishers and consumers can be upgraded one at a time.
 - Open: the version marker format, when GCM becomes the default (next major?), and whether goencrypt and gorabbit share one implementation.
 
-### F4. gomail templates
+### F4. gomail templates (merged, PR #32)
 
 `RenderTemplate` used `text/template` (`gomail/mail.go`), so values were not HTML-escaped, although every message body is sent as HTML. It also re-read the file on every call, read only from disk, and parsed a single file.
 
