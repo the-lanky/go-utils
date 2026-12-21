@@ -66,7 +66,7 @@ func Open(conf GoMailConfig, opts ...Option) (*Mailer, error) {
 		m.dialer.TLSConfig = m.dialer.TLSConfig.Clone()
 	}
 	if m.log == nil {
-		m.log = gologger.NewLogger(gologger.SetServiceName("GoMail"))
+		m.log = gologger.Fallback("GoMail")
 	}
 	m.log = m.log.Named("GoMail")
 	return m, nil

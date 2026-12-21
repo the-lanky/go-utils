@@ -126,10 +126,7 @@ type App struct {
 func New(cfg Config, log *zap.Logger, opts ...Option) *App {
 	cfg.applyDefaults()
 	if log == nil {
-		log = gologger.NewLogger(
-			gologger.SetServiceName(cfg.Name),
-			gologger.SetIsProduction(cfg.Env == "production"),
-		)
+		log = gologger.Fallback(cfg.Name, gologger.SetIsProduction(cfg.Env == "production"))
 	}
 
 	s := defaultSettings()

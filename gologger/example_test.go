@@ -22,6 +22,17 @@ func ExampleNew() {
 	log.Named("orders").Info("order created", zap.String("orderId", "42"), zap.Int("items", 3))
 }
 
+func ExampleSetFallback() {
+	// Stdout only, JSON, and one service name for every package's logs.
+	gologger.SetFallback(
+		gologger.SetFileOutput(false),
+		gologger.SetIsProduction(true),
+		gologger.SetServiceName("orders-api"),
+	)
+	defer gologger.SetFallback() // restore the defaults
+	// ... open clients with a nil logger
+}
+
 func ExampleCtx() {
 	showOrder := func(c fiber.Ctx) error {
 		// Ctx uses the global logger set by gologger.New.

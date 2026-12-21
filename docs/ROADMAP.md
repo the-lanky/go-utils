@@ -17,6 +17,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | 7 | `gopostgres` `SearchPath` for a fixed set of schemas | **Done**: merged in PR #22 |
 | F1 | gorabbit publish properties | **Done**: merged in PR #26 |
 | F6 | Remove empty placeholder packages | **Done**: merged in PR #28 |
+| F5 | Nil-logger fallbacks: `gologger.Fallback` + `SetFallback` | **In review**: branch `feature/gologger-fallback` |
 
 Update this table in the PR that changes it.
 
@@ -134,7 +135,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 | F2 | gorabbit `RetryDelay` type | Yes, unless added as a new field | Open |
 | F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
 | F4 | gomail HTML-escaped templates | Output may change | Open |
-| F5 | Nil-logger defaults | Behaviour change | Open |
+| F5 | Nil-logger defaults | Small behaviour change | Decided, in review (see Status) |
 | F6 | Empty placeholder packages | No | **Done** (PR #28) |
 
 **Suggested order:**
@@ -172,9 +173,13 @@ goencrypt and gorabbit use AES-CFB without authentication (`goencrypt/goencrypt.
 
 ### F5. Nil-logger defaults
 
-A package given a nil logger calls `gologger.NewLogger`, which writes to `logs/` by default. In containers that is a surprising side effect.
-- Proposal: build the fallback logger with stdout only (no file).
-- Open: is this a fix (patch release) or a behaviour change that needs an option?
+A package given a nil logger called `gologger.NewLogger`, which writes to `logs/` by default. In containers that is a surprising side effect. The fallbacks also disagreed: goredis forced production JSON, gohttp turned files off, and the rest used development defaults.
+
+Decided with the maintainer (2026-12-21):
+- **Opt-in, not a fix.** By default, fallbacks keep writing the daily file. The new `gologger.SetFallback(opts...)`, called once in `main`, configures them, for example `SetFileOutput(false)`.
+- **One rule for every fallback**, goapp included. All 13 call sites use `gologger.Fallback(component, opts...)`. Options apply in this order, last wins: the `NewLogger` defaults, `serviceName` set to the component, the package's config-driven settings (goapp `cfg.Env`, gopostgres `isProduction`), then the `SetFallback` options.
+- Two behaviour changes, listed in UPGRADING: goredis no longer forces production JSON, and gohttp writes the file like the others.
+- `gologger.New`/`NewLogger` keep their defaults and the global `Logger` is never replaced.
 
 ### F6. Empty placeholder packages (merged, PR #28)
 

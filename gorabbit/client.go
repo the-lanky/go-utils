@@ -192,7 +192,7 @@ func (s settings) connect(ctx context.Context) (*amqp091.Connection, *amqp091.Ch
 
 func baseLogger(log *zap.Logger) *zap.Logger {
 	if log == nil {
-		return gologger.NewLogger(gologger.SetServiceName("GoRabbit"))
+		return gologger.Fallback("GoRabbit")
 	}
 	return log
 }

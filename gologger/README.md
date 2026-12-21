@@ -50,6 +50,39 @@ Error-level entries and above include a `stacktrace`.
 **Components.** `log.Named("orders").Named("repo")` sets `component` to
 `orders.repo`. `gologger.Named("orders")` starts from the global logger.
 
+## Fallback loggers
+
+The packages in this module take an optional `*zap.Logger`. When you pass
+`nil`, they build their own with `gologger.Fallback`, and they never replace
+the global `gologger.Logger`. By default, a fallback logger uses the `NewLogger`
+defaults (coloured text at Debug level, plus the daily file) with
+`serviceName` set to the package name, such as `GoRedis`. goapp and
+gopostgres also take production mode from their config.
+
+To change every fallback at once, call `SetFallback` in `main` before
+opening clients. Its options are applied last, so they win:
+
+```go
+package main
+
+import "github.com/the-lanky/go-utils/v3/gologger"
+
+func main() {
+	// Stdout only, JSON, and one service name for every package's logs.
+	gologger.SetFallback(
+		gologger.SetFileOutput(false),
+		gologger.SetIsProduction(true),
+		gologger.SetServiceName("orders-api"),
+	)
+	// ... open clients with a nil logger
+}
+```
+
+Calling `SetFallback` again replaces the earlier options, and calling it
+with no options restores the defaults. A logger that was already built keeps
+its settings. To pass one logger to every package instead, give them your own
+`*zap.Logger`.
+
 ## Request context
 
 `gomiddleware.RequestID()` puts `requestId` in `c.Context()`. Pass

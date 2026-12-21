@@ -112,7 +112,7 @@ func New(ctx context.Context, conf GoS3Config, log *zap.Logger, opts ...Option) 
 
 func baseLogger(log *zap.Logger) *zap.Logger {
 	if log == nil {
-		return gologger.NewLogger(gologger.SetServiceName("GoS3"))
+		return gologger.Fallback("GoS3")
 	}
 	return log
 }
