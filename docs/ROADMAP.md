@@ -21,6 +21,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F4 | gomail `RenderHTMLTemplate`, embedded templates, layouts, funcs, cache | **Done**: merged in PR #32 |
 | F2 | gorabbit `RetryInterval`, `WithPublishTimeout`, no retry on encode errors | **Done**: merged in PR #34 |
 | F3 | Opt-in AES-GCM (`WithAEAD`) in goencrypt and gorabbit | **Done**: merged in PR #36 |
+| N2 | Dependency refresh and monthly Dependabot | In progress |
 
 Update this table in the PR that changes it.
 
@@ -213,18 +214,21 @@ Accepted by the maintainer (2026-12-22): N2 to N7. N1 (CI on GitHub Actions) was
 
 | ID | Item | Breaking? | Size |
 |---|---|---|---|
-| N2 | Dependency refresh and Dependabot | No (check gorm and minio-go notes) | S |
+| N2 | Dependency refresh and Dependabot | No | S |
 | N3 | gomail: replace `gopkg.in/gomail.v2` | No (internal) | M |
 | N4 | Storage parity for gominio and gos3 | No (new methods) | M |
 | N5 | Observability: tracing and metrics | No (opt-in) | L |
 | N6 | MinIO and SMTP integration tests | No | S |
 | N7 | v4 plan: what the next major removes and changes | Yes, in v4 only | S (doc) |
 
-### N2. Dependency refresh
+### N2. Dependency refresh (in progress)
 
 Direct dependencies with newer versions on 2026-12-22: gorm 1.25.12 → 1.31.2, gorm postgres driver 1.5.11 → 1.6.3, golang-migrate 4.17.1 → 4.20.1, minio-go 7.0.84 → 7.4.1, aws s3 manager 1.17.52 → 1.23.41, ozzo-validation 4.3.0 → 4.7.0, mapstructure 2.4.0 → 2.6.0.
 
-Open questions: one PR or one per dependency group? Add Dependabot (or Renovate), and how often?
+Decided with the maintainer (2026-12-22):
+- All seven updates in one PR. Every unit test and the Postgres integration tests (gopostgres, gorepo, gomigrate) pass on the new versions without code changes.
+- `feature/s3/manager` is deprecated in favour of `feature/s3/transfermanager`, which is still pre-1.0. gos3 moves to the last manager release for now, and switches once transfermanager reaches v1 (possibly with N4).
+- Dependabot (`.github/dependabot.yml`) opens one grouped PR a month for all Go modules. Security updates are turned on in the repository settings.
 
 ### N3. gomail SMTP library
 
