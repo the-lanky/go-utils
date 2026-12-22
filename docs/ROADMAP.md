@@ -204,3 +204,55 @@ Decided with the maintainer (2026-12-21):
 `constant/`, `db/gomongo/` and `gostringy/` contained only a `.gitkeep`, and nothing referenced them. They suggested packages that don't exist.
 
 Decided with the maintainer (2026-12-20): remove all three. A MongoDB client or any other package can come back later as its own roadmap item, designed to the package conventions.
+
+## Next candidates (accepted: discuss each before building)
+
+Collected on 2026-12-22, after v3.2.0. Refer to them by ID (N2, N3, ...) and move one into the Status table once its open questions are settled.
+
+Accepted by the maintainer (2026-12-22): N2 to N7. N1 (CI on GitHub Actions) was dropped: not needed.
+
+| ID | Item | Breaking? | Size |
+|---|---|---|---|
+| N2 | Dependency refresh and Dependabot | No (check gorm and minio-go notes) | S |
+| N3 | gomail: replace `gopkg.in/gomail.v2` | No (internal) | M |
+| N4 | Storage parity for gominio and gos3 | No (new methods) | M |
+| N5 | Observability: tracing and metrics | No (opt-in) | L |
+| N6 | MinIO and SMTP integration tests | No | S |
+| N7 | v4 plan: what the next major removes and changes | Yes, in v4 only | S (doc) |
+
+### N2. Dependency refresh
+
+Direct dependencies with newer versions on 2026-12-22: gorm 1.25.12 → 1.31.2, gorm postgres driver 1.5.11 → 1.6.3, golang-migrate 4.17.1 → 4.20.1, minio-go 7.0.84 → 7.4.1, aws s3 manager 1.17.52 → 1.23.41, ozzo-validation 4.3.0 → 4.7.0, mapstructure 2.4.0 → 2.6.0.
+
+Open questions: one PR or one per dependency group? Add Dependabot (or Renovate), and how often?
+
+### N3. gomail SMTP library
+
+gomail builds and sends messages with `gopkg.in/gomail.v2`, whose last release is from 2016 and which is no longer maintained.
+
+Open questions: replace it (for example with `github.com/wneessen/go-mail`) or with `net/smtp` + `mime/multipart` from the standard library? Keep the public API unchanged either way.
+
+### N4. Storage parity
+
+gos3 has `PresignGet`; gominio doesn't. Neither has delete, exists/stat, list or presigned upload, so services reach for the raw client for common tasks.
+
+Open questions: which methods (Delete, Stat, List, PresignPut, PresignGet for gominio)? A shared interface both clients satisfy (for example in a small `gostorage` package), or only matching method names?
+
+### N5. Observability
+
+Nothing exports traces or metrics. Logs carry `requestId`, but there are no spans across Fiber, gohttp, GORM, Redis and RabbitMQ.
+
+Open questions: OpenTelemetry only, or Prometheus metrics too? go-utils is one module, so every new dependency reaches every user: put it behind options in the existing packages, or in a separate package (or module) that hooks into them? Which signals first (HTTP server, outbound HTTP, database)?
+
+### N6. MinIO and SMTP integration tests
+
+gominio, gos3 and gomail have unit tests only (DEVELOPMENT.md). Unit coverage is 33% for gominio. A MinIO container covers gominio and the S3-compatible paths of gos3; an SMTP catcher (such as Mailpit) covers gomail.
+
+### N7. v4 plan
+
+Write down what v4 does, without building it yet:
+- Remove the 21 deprecated identifiers in gopostgres, gomail, gominio, gos3 and gorabbit (for example `InitGoMinio`, `InitGoS3`, `SendMailOption`, `RenderTemplate`, `RetryDelay`).
+- Make AES-GCM the default in goencrypt and gorabbit (decided in F3).
+- Change goredis `New(conf, log, withDebug bool)` to take options like `Open`?
+
+Open question: is there anything else worth breaking while the major version changes?
