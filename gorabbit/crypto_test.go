@@ -1,9 +1,14 @@
 package gorabbit
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/the-lanky/go-utils/v3/goencrypt"
+	"go.uber.org/zap"
 )
 
 func TestCryptoRoundTripAllKeySizes(t *testing.T) {
@@ -47,5 +52,67 @@ func TestInitCryptoAllowsEmptySecret(t *testing.T) {
 	b, err := c.toBytes(map[string]int{"a": 1})
 	if err != nil || string(b) != `{"a":1}` {
 		t.Fatalf("toBytes = %q, %v", b, err)
+	}
+}
+
+// legacyMessage was published by gorabbit before it used goencrypt, from
+// map[string]string{"id": "42"} with the secret "0123456789abcdef".
+const legacyMessage = "5lolxf5lytOC+/kc1eFKgozAvQGHCUFDXK47"
+
+func TestDecryptReadsLegacyMessages(t *testing.T) {
+	for _, c := range []*crypto{initCrypto("0123456789abcdef"), initCrypto("0123456789abcdef", goencrypt.WithAEAD())} {
+		plain, err := c.decrypt(legacyMessage)
+		if err != nil || string(plain) != `{"id":"42"}` {
+			t.Fatalf("decrypt(legacy) = %q, %v", plain, err)
+		}
+	}
+}
+
+func TestDefaultPublishFormatUnchanged(t *testing.T) {
+	enc, err := initCrypto("0123456789abcdef").encrypt("x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(string(enc), "v2:") {
+		t.Fatalf("default body %q uses the AES-GCM format", enc)
+	}
+}
+
+func TestAEADMessagesReadByDefaultConsumer(t *testing.T) {
+	secret := "0123456789abcdef"
+	enc, err := initCrypto(secret, goencrypt.WithAEAD()).encrypt(map[string]string{"id": "42"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(enc), "v2:") {
+		t.Fatalf("body %q lacks the v2: marker", enc)
+	}
+	plain, err := initCrypto(secret).decrypt(string(enc))
+	if err != nil || string(plain) != `{"id":"42"}` {
+		t.Fatalf("decrypt = %q, %v", plain, err)
+	}
+
+	tampered := string(enc[:len(enc)-4]) + "AAAA"
+	if _, err := initCrypto(secret).decrypt(tampered); !errors.Is(err, goencrypt.ErrAuthFailed) {
+		t.Fatalf("tampered: err = %v, want goencrypt.ErrAuthFailed", err)
+	}
+}
+
+func TestSettingsCryptoOptions(t *testing.T) {
+	if n := len(settings{}.cryptoOptions()); n != 0 {
+		t.Fatalf("without WithAEAD: %d options", n)
+	}
+	var s settings
+	WithAEAD()(&s)
+	enc, err := initCrypto("0123456789abcdef", s.cryptoOptions()...).encrypt("x")
+	if err != nil || !strings.HasPrefix(string(enc), "v2:") {
+		t.Fatalf("with WithAEAD: %q, %v", enc, err)
+	}
+}
+
+func TestOpenRejectsAEADWithoutSecret(t *testing.T) {
+	_, err := Open(context.Background(), GoRabbitConfiguration{Host: "127.0.0.1", Port: "1"}, zap.NewNop(), WithAEAD())
+	if err == nil || err.Error() != "gorabbit: WithAEAD needs a secret" {
+		t.Fatalf("err = %v, want the WithAEAD secret error", err)
 	}
 }

@@ -83,6 +83,21 @@ encrypted, waiting between attempts although every attempt failed the same
 way. It now returns that error at once, wrapped as `gorabbit: encode
 message: ...`.
 
+### Authenticated encryption is opt-in (next release)
+
+`goencrypt` and `gorabbit` can now encrypt with AES-GCM, which detects
+modified messages, instead of AES-CFB, which doesn't. Nothing changes until
+you turn it on: the default output is byte-for-byte the old format.
+
+1. Upgrade everything that decrypts (`goencrypt` readers, `gorabbit`
+   consumers). The new version reads both formats.
+2. Then turn on `goencrypt.WithAEAD()` or `gorabbit.WithAEAD()` where you
+   encrypt. Its output starts with `v2:`, which older versions can't read.
+
+`goencrypt.Decrypt` errors now match `goencrypt.ErrInvalidCiphertext` or
+`goencrypt.ErrAuthFailed` with `errors.Is`, and their text changed. AES-GCM
+becomes the default in the next major version.
+
 ## Deprecated in v3
 
 These still work, but each package now has an error-returning `Open`, a

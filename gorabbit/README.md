@@ -174,9 +174,14 @@ when its connection drops (so a `goapp.Background` worker stops the service
 for the orchestrator to restart), and `Publish` and `Ping` fail until the
 client is opened again.
 
-Encryption is AES-CFB without authentication. It hides message contents but
-does not detect tampering. Every publisher and consumer must share the same
-`Secret`.
+Every publisher and consumer must share the same `Secret`. By default
+messages are encrypted with AES-CFB, which hides their contents but does not
+detect tampering. `WithAEAD()` makes `Publish` use AES-GCM (through
+[goencrypt](../goencrypt/README.md)), so a modified message fails to decrypt
+and is rejected like any undecryptable one. Consumers read both formats with
+or without the option, so to switch: upgrade every consumer of the exchange
+first, then turn on `WithAEAD()` for the publishers. AES-GCM becomes the
+default in the next major version.
 
 ## Options
 
@@ -189,6 +194,7 @@ does not detect tampering. Every publisher and consumer must share the same
 | `WithPrefetch(n)` | 10 | unacknowledged messages per consumer, with manual ack |
 | `WithDeadLetter()` | off | declare `<exchange>.dlx` and `<queue>.dlq` |
 | `WithoutReconnect()` | reconnect on | fail instead of reconnecting |
+| `WithAEAD()` | off (AES-CFB) | publish with AES-GCM, which detects tampering; needs `Secret` |
 | `WithPublishTimeout(d)` | 10s | time limit for all attempts of one `Publish`; `0` = only the caller's context |
 | `WithAMQPConfig(fn)` | none | adjust the driver config, e.g. heartbeat or TLS |
 

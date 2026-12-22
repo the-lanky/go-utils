@@ -20,6 +20,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F5 | Nil-logger fallbacks: `gologger.Fallback` + `SetFallback` | **Done**: merged in PR #30 |
 | F4 | gomail `RenderHTMLTemplate`, embedded templates, layouts, funcs, cache | **Done**: merged in PR #32 |
 | F2 | gorabbit `RetryInterval`, `WithPublishTimeout`, no retry on encode errors | **Done**: merged in PR #34 |
+| F3 | Opt-in AES-GCM (`WithAEAD`) in goencrypt and gorabbit | In review |
 
 Update this table in the PR that changes it.
 
@@ -135,7 +136,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 |---|---|---|---|
 | F1 | gorabbit publish properties | No | **Done** (PR #26) |
 | F2 | gorabbit `RetryDelay` type | No (new field; old one deprecated) | **Done** (PR #34) |
-| F3 | Authenticated encryption (AES-GCM) | Wire format | Open |
+| F3 | Authenticated encryption (AES-GCM) | No (opt-in; default in v4) | In review |
 | F4 | gomail HTML-escaped templates | No (new method; old one deprecated) | **Done** (PR #32) |
 | F5 | Nil-logger defaults | Small behaviour change | **Done** (PR #30) |
 | F6 | Empty placeholder packages | No | **Done** (PR #28) |
@@ -168,8 +169,12 @@ Decided with the maintainer (2026-12-21):
 ### F3. Authenticated encryption
 
 goencrypt and gorabbit use AES-CFB without authentication (`goencrypt/goencrypt.go`, `gorabbit/gorabbit.go`). Tampered ciphertext decrypts to garbage instead of failing.
-- Proposal: AES-GCM with a version prefix byte. Decrypt reads both formats, and encrypting with GCM is opt-in at first (for example `WithAEAD()`), so publishers and consumers can be upgraded one at a time.
-- Open: the version marker format, when GCM becomes the default (next major?), and whether goencrypt and gorabbit share one implementation.
+Decided with the maintainer (2026-12-21):
+- AES-GCM output is the text prefix `v2:` followed by base64(nonce | ciphertext | tag). A colon never occurs in base64, so it can't clash with the unmarked AES-CFB format (a prefix byte inside the base64 would match about 1 in 256 old messages).
+- `Decrypt` always reads both formats. Encrypting with AES-GCM is opt-in in v3 (`goencrypt.WithAEAD()`, `gorabbit.WithAEAD()`) and becomes the default in v4. Without the option the output is byte-for-byte the old format.
+- gorabbit uses the public goencrypt package instead of its own copy. `gorabbit.WithAEAD()` without a `Secret` makes `Open` fail.
+- New sentinel errors `goencrypt.ErrInvalidCiphertext` and `goencrypt.ErrAuthFailed` for `errors.Is`.
+- `goencrypt.New` gains variadic options (`New(secret, opts ...Option)`). Existing calls compile unchanged.
 
 ### F4. gomail templates (merged, PR #32)
 
