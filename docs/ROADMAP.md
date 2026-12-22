@@ -21,7 +21,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F4 | gomail `RenderHTMLTemplate`, embedded templates, layouts, funcs, cache | **Done**: merged in PR #32 |
 | F2 | gorabbit `RetryInterval`, `WithPublishTimeout`, no retry on encode errors | **Done**: merged in PR #34 |
 | F3 | Opt-in AES-GCM (`WithAEAD`) in goencrypt and gorabbit | **Done**: merged in PR #36 |
-| N2 | Dependency refresh and monthly Dependabot | In progress |
+| N2 | Dependency refresh and monthly Dependabot | In review: PR #40 |
 
 Update this table in the PR that changes it.
 
@@ -221,7 +221,7 @@ Accepted by the maintainer (2026-12-22): N2 to N7. N1 (CI on GitHub Actions) was
 | N6 | MinIO and SMTP integration tests | No | S |
 | N7 | v4 plan: what the next major removes and changes | Yes, in v4 only | S (doc) |
 
-### N2. Dependency refresh (in progress)
+### N2. Dependency refresh (in review, PR #40)
 
 Direct dependencies with newer versions on 2026-12-22: gorm 1.25.12 → 1.31.2, gorm postgres driver 1.5.11 → 1.6.3, golang-migrate 4.17.1 → 4.20.1, minio-go 7.0.84 → 7.4.1, aws s3 manager 1.17.52 → 1.23.41, ozzo-validation 4.3.0 → 4.7.0, mapstructure 2.4.0 → 2.6.0.
 
