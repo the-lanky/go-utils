@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rabbitmq/amqp091-go"
+	"github.com/the-lanky/go-utils/v3/goencrypt"
 	"github.com/the-lanky/go-utils/v3/gologger"
 	"go.uber.org/zap"
 )
@@ -35,6 +36,8 @@ type settings struct {
 	reconnectMin, reconnectMax time.Duration
 	// publishTimeout limits all attempts of one Publish; 0 means no limit.
 	publishTimeout time.Duration
+	// aead makes Publish encrypt with AES-GCM.
+	aead bool
 }
 
 // Option customizes Open.
@@ -98,6 +101,16 @@ func WithPublishTimeout(d time.Duration) Option {
 	return func(s *settings) { s.publishTimeout = d }
 }
 
+// WithAEAD makes Publish encrypt message bodies with AES-GCM, which detects
+// modified messages, instead of AES-CFB. Consumers read both formats with or
+// without this option, so upgrade every consumer of the exchange to a
+// version that has it before turning it on for publishers. It needs
+// GoRabbitConfiguration.Secret. AES-GCM becomes the default in the next
+// major version.
+func WithAEAD() Option {
+	return func(s *settings) { s.aead = true }
+}
+
 // withReconnectBackoff changes the consumer redial backoff, for tests.
 func withReconnectBackoff(min, max time.Duration) Option {
 	return func(s *settings) { s.reconnectMin, s.reconnectMax = min, max }
@@ -142,6 +155,9 @@ func Open(ctx context.Context, cfg GoRabbitConfiguration, log *zap.Logger, opts 
 	if s.publishTimeout < 0 {
 		return nil, errors.New("gorabbit: publish timeout must be nonnegative")
 	}
+	if s.aead && cfg.Secret == "" {
+		return nil, errors.New("gorabbit: WithAEAD needs a secret")
+	}
 	conn, channel, _, err := s.connect(ctx)
 	if err != nil {
 		return nil, err
@@ -151,8 +167,16 @@ func Open(ctx context.Context, cfg GoRabbitConfiguration, log *zap.Logger, opts 
 	gologger.FromContext(ctx, log).Info("rabbitmq connected")
 	return &Client{
 		acn: conn, ach: channel, log: log, settings: s, lifetime: lifetime, cancel: cancel,
-		withMessageEncryption: len(cfg.Secret) > 0, cr: initCrypto(cfg.Secret), conf: cfg,
+		withMessageEncryption: len(cfg.Secret) > 0, cr: initCrypto(cfg.Secret, s.cryptoOptions()...), conf: cfg,
 	}, nil
+}
+
+// cryptoOptions returns the goencrypt options for the message encoder.
+func (s settings) cryptoOptions() []goencrypt.Option {
+	if s.aead {
+		return []goencrypt.Option{goencrypt.WithAEAD()}
+	}
+	return nil
 }
 
 func (s settings) connect(ctx context.Context) (*amqp091.Connection, *amqp091.Channel, net.Conn, error) {

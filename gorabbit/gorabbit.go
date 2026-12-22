@@ -2,10 +2,6 @@ package gorabbit
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/the-lanky/go-utils/v3/goencrypt"
 	"github.com/the-lanky/go-utils/v3/gologger"
 
 	"github.com/google/uuid"
@@ -293,97 +290,30 @@ type GoRabbitConfiguration struct {
 	Debug    bool   `mapstructure:"debug"`
 }
 
-// crypto is a struct that represents the crypto.
-// It is used to represent the crypto.
+// crypto encodes message bodies, encrypting them with goencrypt when a
+// secret is set.
 type crypto struct {
-	secret string
+	enc goencrypt.GoEncrypt // nil when encryption is off
 }
 
-// toBytes is a function that converts the data to bytes.
-// It takes a any and returns a []byte and an error.
-// This is used to convert the data to bytes.
+// toBytes encodes a message as JSON, for unencrypted publishing.
 func (c *crypto) toBytes(data any) ([]byte, error) {
 	return json.Marshal(data)
 }
 
-// encode is a function that encodes the data to base64.
-// It takes a []byte and returns a string.
-// This is used to encode the data to base64.
-func (c *crypto) encode(data []byte) string {
-	return base64.StdEncoding.EncodeToString(data)
-}
-
-// decode is a function that decodes the data from base64.
-// It takes a string and returns a []byte and an error.
-// This is used to decode the data from base64.
-func (c *crypto) decode(data string) ([]byte, error) {
-	return base64.StdEncoding.DecodeString(data)
-}
-
-// getBlock is a function that returns the block.
-// It takes nothing and returns a cipher.Block and an error.
-// This is used to return the block.
-func (c *crypto) getBlock() (cipher.Block, error) {
-	return aes.NewCipher([]byte(c.secret))
-}
-
-// encrypt is a function that encrypts the message.
-// It takes a any and returns a []byte and an error.
-// This is used to encrypt the message.
+// encrypt encodes a message as JSON and encrypts it into base64 text.
 func (c *crypto) encrypt(message any) ([]byte, error) {
-	plaintext, err := c.toBytes(message)
+	s, err := c.enc.Encrypt(message)
 	if err != nil {
 		return nil, err
 	}
-
-	blk, err := c.getBlock()
-	if err != nil {
-		return nil, err
-	}
-
-	iv := make([]byte, ivSize)
-	if _, err := rand.Read(iv); err != nil {
-		return nil, err
-	}
-
-	cfb := cipher.NewCFBEncrypter(blk, iv)
-	ciphertext := make([]byte, len(plaintext))
-	cfb.XORKeyStream(ciphertext, plaintext)
-
-	// Prepend IV to ciphertext so decrypt can extract it
-	encrypted := append(iv, ciphertext...)
-	return []byte(c.encode(encrypted)), nil
+	return []byte(s), nil
 }
 
-// decrypt is a function that decrypts the message.
-// It takes a string and returns a []byte and an error.
-// This is used to decrypt the message.
+// decrypt reads a message in either goencrypt format, AES-GCM or AES-CFB.
 func (c *crypto) decrypt(message string) ([]byte, error) {
-	ciphertext, err := c.decode(message)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(ciphertext) < ivSize {
-		return nil, errors.New("ciphertext too short")
-	}
-
-	iv := ciphertext[:ivSize]
-	ciphertext = ciphertext[ivSize:]
-
-	blk, err := c.getBlock()
-	if err != nil {
-		return nil, err
-	}
-
-	cfb := cipher.NewCFBDecrypter(blk, iv)
-	plaintext := make([]byte, len(ciphertext))
-	cfb.XORKeyStream(plaintext, ciphertext)
-
-	return plaintext, nil
+	return c.enc.Decrypt(message)
 }
-
-const ivSize = 16
 
 // validateKey checks that the secret can be used as an AES key.
 // AES accepts only keys of exactly 16, 24 or 32 bytes (AES-128/192/256).
@@ -396,10 +326,12 @@ func validateKey(secret string) error {
 	}
 }
 
-// initCrypto is a function that initializes the crypto.
-// It takes a string and returns a *crypto.
-// The secret may be empty when message encryption is disabled;
-// in that case only toBytes is used.
-func initCrypto(secret string) *crypto {
-	return &crypto{secret: secret}
+// initCrypto builds the message encoder. The secret may be empty when
+// message encryption is off; then only toBytes may be used. A nonempty
+// secret must already have passed validateKey.
+func initCrypto(secret string, opts ...goencrypt.Option) *crypto {
+	if secret == "" {
+		return &crypto{}
+	}
+	return &crypto{enc: goencrypt.New(secret, opts...)}
 }
