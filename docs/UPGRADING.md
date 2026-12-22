@@ -47,7 +47,7 @@ and change nothing unless you use them. See the
 
 ## Behaviour changes within v3
 
-### gorabbit message properties (next release)
+### gorabbit message properties (v3.2.0)
 
 Unencrypted messages are now published with `ContentType: application/json`
 instead of `text/plain`. Encrypted messages keep `text/plain`. If a consumer
@@ -56,7 +56,7 @@ from `GoRabbitPublisherOption` are now sent, where before they were ignored.
 A `UserId` that doesn't match the connected user makes RabbitMQ drop the
 message, so remove any placeholder value you may have set.
 
-### Nil-logger fallbacks follow one rule (next release)
+### Nil-logger fallbacks follow one rule (v3.2.0)
 
 Every package given a nil logger now builds it with `gologger.Fallback`, so
 all fallbacks use the same defaults: coloured text at Debug level, plus the
@@ -76,14 +76,14 @@ gologger.SetFallback(gologger.SetFileOutput(false), gologger.SetIsProduction(tru
 
 Packages that are given a logger are not affected.
 
-### gorabbit encode errors are not retried (next release)
+### gorabbit encode errors are not retried (v3.2.0)
 
 `Publish` used to retry a message that couldn't be encoded to JSON or
 encrypted, waiting between attempts although every attempt failed the same
 way. It now returns that error at once, wrapped as `gorabbit: encode
 message: ...`.
 
-### Authenticated encryption is opt-in (next release)
+### Authenticated encryption is opt-in (v3.2.0)
 
 `goencrypt` and `gorabbit` can now encrypt with AES-GCM, which detects
 modified messages, instead of AES-CFB, which doesn't. Nothing changes until
@@ -111,9 +111,9 @@ your own pace; the old one stays until a major version.
 | gominio | `InitGoMinio`, `GoMinioClient` | `Open` and keep the `*Client` |
 | gos3 | `InitGoS3`, `GoS3Client` | `Open` and keep the `*Client` |
 | gomail | `Init`, `NewEmail`, `SendMailOption.LoadTemplate`, `SendMail` | `Open`, `Message`, `Mailer.RenderHTMLTemplate`, `Mailer.Send` |
-| gomail | `Mailer.RenderTemplate` (next release) | `Mailer.RenderHTMLTemplate`, which HTML-escapes values (see below) |
+| gomail | `Mailer.RenderTemplate` (v3.2.0) | `Mailer.RenderHTMLTemplate`, which HTML-escapes values (see below) |
 | gorabbit | `New`, `GoRabbit`, `Listen` | `Open`, `*Client`, `Consume` in a `goapp.Background` worker |
-| gorabbit | `GoRabbitPublisherOption.RetryDelay` (next release) | `RetryInterval`, a `time.Duration` (`RetryDelay: 500` becomes `RetryInterval: 500 * time.Millisecond`) |
+| gorabbit | `GoRabbitPublisherOption.RetryDelay` (v3.2.0) | `RetryInterval`, a `time.Duration` (`RetryDelay: 500` becomes `RetryInterval: 500 * time.Millisecond`) |
 
 ### Moving from RenderTemplate to RenderHTMLTemplate
 
