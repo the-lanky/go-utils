@@ -20,7 +20,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F5 | Nil-logger fallbacks: `gologger.Fallback` + `SetFallback` | **Done**: merged in PR #30 |
 | F4 | gomail `RenderHTMLTemplate`, embedded templates, layouts, funcs, cache | **Done**: merged in PR #32 |
 | F2 | gorabbit `RetryInterval`, `WithPublishTimeout`, no retry on encode errors | **Done**: merged in PR #34 |
-| F3 | Opt-in AES-GCM (`WithAEAD`) in goencrypt and gorabbit | In review |
+| F3 | Opt-in AES-GCM (`WithAEAD`) in goencrypt and gorabbit | In review: PR #36 |
 
 Update this table in the PR that changes it.
 
@@ -136,7 +136,7 @@ Found while reviewing the package guides and the codebase. Each would be its own
 |---|---|---|---|
 | F1 | gorabbit publish properties | No | **Done** (PR #26) |
 | F2 | gorabbit `RetryDelay` type | No (new field; old one deprecated) | **Done** (PR #34) |
-| F3 | Authenticated encryption (AES-GCM) | No (opt-in; default in v4) | In review |
+| F3 | Authenticated encryption (AES-GCM) | No (opt-in; default in v4) | In review (PR #36) |
 | F4 | gomail HTML-escaped templates | No (new method; old one deprecated) | **Done** (PR #32) |
 | F5 | Nil-logger defaults | Small behaviour change | **Done** (PR #30) |
 | F6 | Empty placeholder packages | No | **Done** (PR #28) |
@@ -166,7 +166,7 @@ Decided with the maintainer (2026-12-21):
 - A JSON or encryption error is returned at once instead of being retried.
 - New `WithPublishTimeout(d)` on `Open`: the limit for all attempts of one `Publish`. Default 10s; `0` leaves only the caller's context.
 
-### F3. Authenticated encryption
+### F3. Authenticated encryption (in review, PR #36)
 
 goencrypt and gorabbit use AES-CFB without authentication (`goencrypt/goencrypt.go`, `gorabbit/gorabbit.go`). Tampered ciphertext decrypts to garbage instead of failing.
 Decided with the maintainer (2026-12-21):
