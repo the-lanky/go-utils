@@ -22,7 +22,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F2 | gorabbit `RetryInterval`, `WithPublishTimeout`, no retry on encode errors | **Done**: merged in PR #34 |
 | F3 | Opt-in AES-GCM (`WithAEAD`) in goencrypt and gorabbit | **Done**: merged in PR #36 |
 | N2 | Dependency refresh and monthly Dependabot | **Done**: merged in PR #40 |
-| N6 | MinIO and Mailpit integration tests for gominio, gos3 and gomail | In review: PR #43 |
+| N6 | MinIO and Mailpit integration tests for gominio, gos3 and gomail | **Done**: merged in PR #43 |
 
 Update this table in the PR that changes it.
 
@@ -249,7 +249,7 @@ Nothing exports traces or metrics. Logs carry `requestId`, but there are no span
 
 Open questions: OpenTelemetry only, or Prometheus metrics too? go-utils is one module, so every new dependency reaches every user: put it behind options in the existing packages, or in a separate package (or module) that hooks into them? Which signals first (HTTP server, outbound HTTP, database)?
 
-### N6. MinIO and SMTP integration tests (in review, PR #43)
+### N6. MinIO and SMTP integration tests (merged, PR #43)
 
 gominio, gos3 and gomail had unit tests only (33% unit coverage for gominio).
 
