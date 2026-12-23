@@ -23,7 +23,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F3 | Opt-in AES-GCM (`WithAEAD`) in goencrypt and gorabbit | **Done**: merged in PR #36 |
 | N2 | Dependency refresh and monthly Dependabot | **Done**: merged in PR #40 |
 | N6 | MinIO and Mailpit integration tests for gominio, gos3 and gomail | **Done**: merged in PR #43 |
-| N3 | gomail builds messages with the standard library; `WithSMTPOptions`; `Text`, `Cc`, `Bcc`, `ReplyTo`, `Inline` | Part 1 merged in PR #45; part 2 in progress |
+| N3 | gomail builds messages with the standard library; `WithSMTPOptions`; `Text`, `Cc`, `Bcc`, `ReplyTo`, `Inline` | Part 1 merged in PR #45; part 2 in review: PR #46 |
 
 Update this table in the PR that changes it.
 
@@ -232,7 +232,7 @@ Decided with the maintainer (2026-12-22):
 - `feature/s3/manager` is deprecated in favour of `feature/s3/transfermanager`, which is still pre-1.0. gos3 moves to the last manager release for now, and switches once transfermanager reaches v1 (possibly with N4).
 - Dependabot (`.github/dependabot.yml`) opens one grouped PR a month for all Go modules. Security updates are turned on in the repository settings.
 
-### N3. gomail SMTP library (part 1 merged in PR #45, part 2 in progress)
+### N3. gomail SMTP library (part 1 merged in PR #45, part 2 in review, PR #46)
 
 gomail built and sent messages with `gopkg.in/gomail.v2`, whose last release is from 2016 and which is no longer maintained. The SMTP conversation already used `net/smtp`; gomail.v2 formatted the message, ran the deprecated `SendMail`, and its `Dialer` type appears in two public functions.
 
