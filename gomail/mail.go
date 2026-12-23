@@ -4,13 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"io"
 	"net/smtp"
 	"path/filepath"
 	"sync/atomic"
 	"text/template"
-
-	mail "gopkg.in/gomail.v2"
 )
 
 // GoMailConfig contains the SMTP endpoint, credentials, and message defaults.
@@ -81,14 +78,7 @@ func (o *SendMailOption) SendMail(body string) error {
 	if body != "" {
 		msg.Body = body
 	}
-	raw, err := m.message(msg)
-	if err != nil {
-		return err
-	}
-	// The legacy dialer selects and caches an auth mechanism on first use.
-	// Copy it per send to retain that behavior without shared mutations.
-	dialer := m.Dialer()
-	return dialer.DialAndSend(raw)
+	return m.send(context.Background(), msg)
 }
 
 func renderTemplate(root, name string, data any) (string, error) {
@@ -103,53 +93,23 @@ func renderTemplate(root, name string, data any) (string, error) {
 	return buf.String(), nil
 }
 
-func (m *Mailer) message(msg Message) (*mail.Message, error) {
-	if msg.From == "" {
-		msg.From = m.conf.From
-	}
-	if msg.From == "" {
-		return nil, errors.New("gomail: no sender, set From on the email or in GoMailConfig")
-	}
-	if len(msg.To) == 0 {
-		return nil, errors.New("gomail: no recipients")
-	}
-
-	raw := mail.NewMessage()
-	raw.SetHeader("From", msg.From)
-	raw.SetHeader("To", msg.To...)
-	raw.SetHeader("Subject", msg.Subject)
-	// SetBody sets the Content-Type. Setting it as a header too would add a
-	// second top-level Content-Type, which hides attachments from readers.
-	raw.SetBody("text/html", msg.Body)
-	for _, attachment := range msg.Attachments {
-		raw.Attach(attachment)
-	}
-	return raw, nil
-}
-
 // Send sends one message and closes its SMTP connection.
 func (m *Mailer) Send(ctx context.Context, msg Message) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	raw, err := m.message(msg)
+	return m.send(ctx, msg)
+}
+
+func (m *Mailer) send(ctx context.Context, msg Message) error {
+	out, err := m.message(msg)
 	if err != nil {
 		return err
 	}
-	// gomail handles envelope address parsing and MIME formatting. Keep the
-	// underlying SMTP error because mail.Send formats it without wrapping it.
-	var sendErr error
-	err = mail.Send(mail.SendFunc(func(from string, to []string, contents io.WriterTo) error {
-		sendErr = m.withSMTP(ctx, func(client *smtp.Client) error {
-			if err := m.authenticate(client); err != nil {
-				return err
-			}
-			return sendSMTP(client, from, to, contents)
-		})
-		return sendErr
-	}), raw)
-	if sendErr != nil {
-		return sendErr
-	}
-	return err
+	return m.withSMTP(ctx, func(client *smtp.Client) error {
+		if err := m.authenticate(client); err != nil {
+			return err
+		}
+		return sendSMTP(client, out.from, out.to, out.data)
+	})
 }

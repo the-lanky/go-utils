@@ -56,7 +56,7 @@ func sendWelcome(ctx context.Context, mailer *gomail.Mailer, email, name string)
 |---|---|
 | `WithLogger(log)` | logger for SMTP operations |
 | `WithTimeout(d)` | limit for each operation (default 10s; `0` uses only ctx) |
-| `WithDialerOptions(func(*mail.Dialer))` | adjust the gomail dialer, for example `Auth` or `TLSConfig` |
+| `WithSMTPOptions(func(*SMTPOptions))` | connection settings: `TLSConfig`, `SSL` (implicit TLS, default on port 465), `Auth`, `LocalName` |
 | `WithTemplateFS(fsys)` | read templates from an `fs.FS`, such as an `embed.FS`, instead of the disk |
 | `WithTemplateLayouts(globs...)` | layout and partial files parsed with every template |
 | `WithTemplateFuncs(funcs)` | functions templates can call |
@@ -70,7 +70,19 @@ func sendWelcome(ctx context.Context, mailer *gomail.Mailer, email, name string)
 - Each operation opens and closes its own SMTP connection, so the mailer is
   safe for concurrent use. SMTP uses STARTTLS when the server offers it and
   implicit TLS on port 465. Authentication uses CRAM-MD5 when the server
-  offers it, otherwise PLAIN; set another `smtp.Auth` with `WithDialerOptions`.
+  offers it, otherwise PLAIN; set another `smtp.Auth` with `WithSMTPOptions`.
+- Messages are built with the standard library: the subject and display
+  names are encoded when they aren't ASCII, the body is quoted-printable
+  HTML, and attachments are base64 with a content type taken from the file
+  extension. An invalid address or a missing attachment fails before any
+  connection is opened.
+
+```go
+mailer, err := gomail.Open(cfg, gomail.WithSMTPOptions(func(o *gomail.SMTPOptions) {
+	o.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	o.LocalName = "orders.example.com"
+}))
+```
 
 ## Templates
 
@@ -141,11 +153,14 @@ does **not** escape values, and reads `RootTemplate/name` from the disk only.
 ## Lifecycle
 
 `Ping` dials the server and sends `NOOP`. `Close` has nothing to release,
-since no connection stays open. `Dialer()` returns a copy of the gomail
-dialer.
+since no connection stays open.
 
 ## Deprecated
 
 `Init`, `NewEmail`, `SendMailOption.LoadTemplate` and `SendMail` still work.
 Use `Open`, `Message`, `RenderHTMLTemplate` and `Mailer.Send` instead.
 `Mailer.RenderTemplate` is deprecated too: use `RenderHTMLTemplate`.
+
+`WithDialerOptions(func(*mail.Dialer))` and `Mailer.Dialer()` still work but
+are deprecated: gomail no longer uses `gopkg.in/gomail.v2`, and these two
+are the only places its `Dialer` type remains. Use `WithSMTPOptions`.
