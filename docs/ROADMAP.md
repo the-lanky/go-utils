@@ -23,7 +23,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F3 | Opt-in AES-GCM (`WithAEAD`) in goencrypt and gorabbit | **Done**: merged in PR #36 |
 | N2 | Dependency refresh and monthly Dependabot | **Done**: merged in PR #40 |
 | N6 | MinIO and Mailpit integration tests for gominio, gos3 and gomail | **Done**: merged in PR #43 |
-| N3 | gomail builds messages with the standard library; `WithSMTPOptions` | In review: PR #45 (part 1 of 2) |
+| N3 | gomail builds messages with the standard library; `WithSMTPOptions`; `Text`, `Cc`, `Bcc`, `ReplyTo`, `Inline` | Part 1 merged in PR #45; part 2 in progress |
 
 Update this table in the PR that changes it.
 
@@ -232,7 +232,7 @@ Decided with the maintainer (2026-12-22):
 - `feature/s3/manager` is deprecated in favour of `feature/s3/transfermanager`, which is still pre-1.0. gos3 moves to the last manager release for now, and switches once transfermanager reaches v1 (possibly with N4).
 - Dependabot (`.github/dependabot.yml`) opens one grouped PR a month for all Go modules. Security updates are turned on in the repository settings.
 
-### N3. gomail SMTP library (part 1 in review, PR #45)
+### N3. gomail SMTP library (part 1 merged in PR #45, part 2 in progress)
 
 gomail built and sent messages with `gopkg.in/gomail.v2`, whose last release is from 2016 and which is no longer maintained. The SMTP conversation already used `net/smtp`; gomail.v2 formatted the message, ran the deprecated `SendMail`, and its `Dialer` type appears in two public functions.
 
@@ -240,6 +240,7 @@ Decided with the maintainer (2026-12-23):
 - Messages are built with the standard library (`mime`, `mime/multipart`, `mime/quotedprintable`, `net/mail`), with no new dependency. The Mailpit tests from N6 check the result.
 - New `SMTPOptions{TLSConfig, SSL, Auth, LocalName}` and `WithSMTPOptions`. `WithDialerOptions` and `Mailer.Dialer()` are deprecated wrappers, so gomail.v2 stays imported only for them until v4 (see N7).
 - Two PRs. First a straight swap with no new features, then new message fields: a plain-text alternative (`Message.Text`), `Cc`, `Bcc`, `ReplyTo` and inline images.
+- Part 2: `Text` makes a `multipart/alternative`, `Inline` a `multipart/related`, and both nest inside `multipart/mixed` when there are attachments. Bcc goes on the SMTP envelope only. An inline image's Content-ID is its file name, so the name is limited to letters, digits and `. _ -`. A message now needs a recipient in any of `To`, `Cc` or `Bcc`, not necessarily `To`.
 
 ### N4. Storage parity
 

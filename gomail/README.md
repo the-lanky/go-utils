@@ -64,9 +64,35 @@ func sendWelcome(ctx context.Context, mailer *gomail.Mailer, email, name string)
 
 ## Sending
 
-- `Send(ctx, Message{Subject, To, From, Body, Attachments})` sends an HTML
-  `Body`. `Attachments` are file paths. A message needs at least one
-  recipient and a sender (its own `From` or the config's).
+- `Send(ctx, Message{...})` sends an HTML `Body`. A message needs a sender
+  (its own `From` or the config's) and at least one recipient in `To`, `Cc`
+  or `Bcc`.
+
+| `Message` field | Meaning |
+|---|---|
+| `Subject`, `Body` | subject line and HTML body |
+| `From` | sender; `GoMailConfig.From` when empty |
+| `To`, `Cc` | recipients shown in the headers |
+| `Bcc` | recipients who get the message but never appear in it |
+| `ReplyTo` | where replies go, when not to `From` |
+| `Text` | optional plain-text version of `Body`; clients show the one they prefer |
+| `Attachments` | paths of files to attach |
+| `Inline` | paths of images shown inside `Body`, referenced as `cid:<file name>` |
+
+```go
+err := mailer.Send(ctx, gomail.Message{
+	Subject: "Your order has shipped",
+	To:      []string{"Ada <ada@example.com>"},
+	Bcc:     []string{"orders-archive@example.com"},
+	ReplyTo: "Support <support@example.com>",
+	Body:    `<img src="cid:logo.png"><p>Your order is on its way.</p>`,
+	Text:    "Your order is on its way.",
+	Inline:  []string{"assets/logo.png"}, // the file name is the cid
+})
+```
+
+- An inline image's file name is its Content-ID, so it may use only
+  letters, digits and `. _ -`.
 - Each operation opens and closes its own SMTP connection, so the mailer is
   safe for concurrent use. SMTP uses STARTTLS when the server offers it and
   implicit TLS on port 465. Authentication uses CRAM-MD5 when the server
