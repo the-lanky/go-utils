@@ -118,7 +118,8 @@ func (m *Mailer) message(msg Message) (*mail.Message, error) {
 	raw.SetHeader("From", msg.From)
 	raw.SetHeader("To", msg.To...)
 	raw.SetHeader("Subject", msg.Subject)
-	raw.SetHeader("Content-Type", "text/html; charset=utf-8")
+	// SetBody sets the Content-Type. Setting it as a header too would add a
+	// second top-level Content-Type, which hides attachments from readers.
 	raw.SetBody("text/html", msg.Body)
 	for _, attachment := range msg.Attachments {
 		raw.Attach(attachment)
