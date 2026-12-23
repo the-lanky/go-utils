@@ -98,6 +98,20 @@ you turn it on: the default output is byte-for-byte the old format.
 `goencrypt.ErrAuthFailed` with `errors.Is`, and their text changed. AES-GCM
 becomes the default in the next major version.
 
+### gomail builds messages without gomail.v2 (next release)
+
+gomail now formats messages with the standard library instead of
+`gopkg.in/gomail.v2`. The SMTP conversation is unchanged. What you may
+notice:
+
+- An invalid `From` or `To` address, or a missing attachment, is now
+  reported by `Send` before it connects, as `gomail: invalid To address ...`
+  or `gomail: attachment: ...`.
+- Display names that aren't ASCII are encoded properly, and a bare address
+  is written as `<ada@example.com>`.
+- The deprecated `SendMail` sends the same way as `Mailer.Send`, so it now
+  stops after the mailer's timeout (10 seconds).
+
 ## Deprecated in v3
 
 These still work, but each package now has an error-returning `Open`, a
@@ -112,6 +126,7 @@ your own pace; the old one stays until a major version.
 | gos3 | `InitGoS3`, `GoS3Client` | `Open` and keep the `*Client` |
 | gomail | `Init`, `NewEmail`, `SendMailOption.LoadTemplate`, `SendMail` | `Open`, `Message`, `Mailer.RenderHTMLTemplate`, `Mailer.Send` |
 | gomail | `Mailer.RenderTemplate` (v3.2.0) | `Mailer.RenderHTMLTemplate`, which HTML-escapes values (see below) |
+| gomail | `WithDialerOptions`, `Mailer.Dialer` (next release) | `WithSMTPOptions` with `SMTPOptions{TLSConfig, SSL, Auth, LocalName}`; host, port and credentials stay in `GoMailConfig` |
 | gorabbit | `New`, `GoRabbit`, `Listen` | `Open`, `*Client`, `Consume` in a `goapp.Background` worker |
 | gorabbit | `GoRabbitPublisherOption.RetryDelay` (v3.2.0) | `RetryInterval`, a `time.Duration` (`RetryDelay: 500` becomes `RetryInterval: 500 * time.Millisecond`) |
 

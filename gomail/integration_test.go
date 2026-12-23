@@ -58,6 +58,7 @@ func openMailpit(t *testing.T, opts ...Option) (*Mailer, mailpit) {
 }
 
 type mailpitAddress struct {
+	Name    string
 	Address string
 }
 
@@ -190,5 +191,34 @@ func TestIntegrationSendRenderedTemplate(t *testing.T) {
 	}
 	if strings.Contains(msg.HTML, "<SCRIPT>") {
 		t.Fatalf("HTML body holds an unescaped value: %q", msg.HTML)
+	}
+}
+
+// The deprecated Init and SendMail now send through the same path as
+// Mailer.Send.
+func TestIntegrationLegacySendMail(t *testing.T) {
+	m, box := openMailpit(t)
+	previous := defaultMailer.Load()
+	t.Cleanup(func() { defaultMailer.Store(previous) })
+	Init(GoMailConfig{Host: m.host, Port: m.port})
+
+	subject := "Pesanan ✓ " + uniqueSubject(t)
+	email := NewEmail(subject, []string{"Ada Lovelace <ada@example.com>"}, "Toko Ñandú <shop@example.com>", nil)
+	if err := email.SendMail("<p>legacy</p>"); err != nil {
+		t.Fatal(err)
+	}
+
+	msg := box.find(subject)
+	if msg.Subject != subject {
+		t.Fatalf("Subject = %q, want %q", msg.Subject, subject)
+	}
+	if msg.From.Address != "shop@example.com" || msg.From.Name != "Toko Ñandú" {
+		t.Fatalf("From = %+v", msg.From)
+	}
+	if len(msg.To) != 1 || msg.To[0].Address != "ada@example.com" || msg.To[0].Name != "Ada Lovelace" {
+		t.Fatalf("To = %+v", msg.To)
+	}
+	if !strings.Contains(msg.HTML, "<p>legacy</p>") {
+		t.Fatalf("HTML body = %q", msg.HTML)
 	}
 }

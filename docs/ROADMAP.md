@@ -23,6 +23,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F3 | Opt-in AES-GCM (`WithAEAD`) in goencrypt and gorabbit | **Done**: merged in PR #36 |
 | N2 | Dependency refresh and monthly Dependabot | **Done**: merged in PR #40 |
 | N6 | MinIO and Mailpit integration tests for gominio, gos3 and gomail | **Done**: merged in PR #43 |
+| N3 | gomail builds messages with the standard library; `WithSMTPOptions` | In progress |
 
 Update this table in the PR that changes it.
 
@@ -231,11 +232,14 @@ Decided with the maintainer (2026-12-22):
 - `feature/s3/manager` is deprecated in favour of `feature/s3/transfermanager`, which is still pre-1.0. gos3 moves to the last manager release for now, and switches once transfermanager reaches v1 (possibly with N4).
 - Dependabot (`.github/dependabot.yml`) opens one grouped PR a month for all Go modules. Security updates are turned on in the repository settings.
 
-### N3. gomail SMTP library
+### N3. gomail SMTP library (in progress)
 
-gomail builds and sends messages with `gopkg.in/gomail.v2`, whose last release is from 2016 and which is no longer maintained.
+gomail built and sent messages with `gopkg.in/gomail.v2`, whose last release is from 2016 and which is no longer maintained. The SMTP conversation already used `net/smtp`; gomail.v2 formatted the message, ran the deprecated `SendMail`, and its `Dialer` type appears in two public functions.
 
-Open questions: replace it (for example with `github.com/wneessen/go-mail`) or with `net/smtp` + `mime/multipart` from the standard library? Keep the public API unchanged either way.
+Decided with the maintainer (2026-12-23):
+- Messages are built with the standard library (`mime`, `mime/multipart`, `mime/quotedprintable`, `net/mail`), with no new dependency. The Mailpit tests from N6 check the result.
+- New `SMTPOptions{TLSConfig, SSL, Auth, LocalName}` and `WithSMTPOptions`. `WithDialerOptions` and `Mailer.Dialer()` are deprecated wrappers, so gomail.v2 stays imported only for them until v4 (see N7).
+- Two PRs. First a straight swap with no new features, then new message fields: a plain-text alternative (`Message.Text`), `Cc`, `Bcc`, `ReplyTo` and inline images.
 
 ### N4. Storage parity
 
@@ -263,7 +267,7 @@ The Mailpit test found that every message carried two `Content-Type` headers, wh
 ### N7. v4 plan
 
 Write down what v4 does, without building it yet:
-- Remove the 21 deprecated identifiers in gopostgres, gomail, gominio, gos3 and gorabbit (for example `InitGoMinio`, `InitGoS3`, `SendMailOption`, `RenderTemplate`, `RetryDelay`).
+- Remove the 21 deprecated identifiers in gopostgres, gomail, gominio, gos3 and gorabbit (for example `InitGoMinio`, `InitGoS3`, `SendMailOption`, `RenderTemplate`, `RetryDelay`), plus gomail's `WithDialerOptions` and `Mailer.Dialer()` from N3. That drops the `gopkg.in/gomail.v2` dependency.
 - Make AES-GCM the default in goencrypt and gorabbit (decided in F3).
 - Change goredis `New(conf, log, withDebug bool)` to take options like `Open`?
 

@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/smtp"
 	"strconv"
@@ -19,11 +18,31 @@ import (
 
 // Mailer holds immutable SMTP configuration and opens a connection per operation.
 type Mailer struct {
-	conf    GoMailConfig
-	dialer  mail.Dialer
-	timeout time.Duration
-	log     *zap.Logger
-	tmpl    templates
+	conf     GoMailConfig
+	host     string
+	port     int
+	username string
+	password string
+	smtp     SMTPOptions
+	timeout  time.Duration
+	log      *zap.Logger
+	tmpl     templates
+}
+
+// SMTPOptions are the connection settings that GoMailConfig doesn't cover.
+type SMTPOptions struct {
+	// TLSConfig is used for STARTTLS and for implicit TLS. Its ServerName
+	// defaults to the configured host.
+	TLSConfig *tls.Config
+	// SSL connects with implicit TLS instead of STARTTLS. It defaults to
+	// true on port 465.
+	SSL bool
+	// Auth replaces the default authentication (CRAM-MD5 when the server
+	// offers it, otherwise PLAIN). It must support use from concurrent
+	// connections.
+	Auth smtp.Auth
+	// LocalName is the host name sent with HELO/EHLO ("localhost" when empty).
+	LocalName string
 }
 
 // Option customizes Open.
@@ -38,16 +57,38 @@ func WithTimeout(timeout time.Duration) Option {
 	return func(m *Mailer) { m.timeout = timeout }
 }
 
-// WithDialerOptions adjusts settings such as TLSConfig, SSL, and Auth.
-// An explicit Auth must support use from concurrent connections.
+// WithSMTPOptions adjusts connection settings such as TLSConfig, SSL, Auth
+// and LocalName.
+func WithSMTPOptions(configure func(*SMTPOptions)) Option {
+	return func(m *Mailer) { configure(&m.smtp) }
+}
+
+// WithDialerOptions adjusts settings such as TLSConfig, SSL, and Auth
+// through a gopkg.in/gomail.v2 Dialer. Changes to Host, Port, Username and
+// Password apply too.
+//
+// Deprecated: use WithSMTPOptions.
 func WithDialerOptions(configure func(*mail.Dialer)) Option {
-	return func(m *Mailer) { configure(&m.dialer) }
+	return func(m *Mailer) {
+		d := m.legacyDialer()
+		configure(&d)
+		m.host, m.port, m.username, m.password = d.Host, d.Port, d.Username, d.Password
+		m.smtp = SMTPOptions{TLSConfig: d.TLSConfig, SSL: d.SSL, Auth: d.Auth, LocalName: d.LocalName}
+	}
 }
 
 func newMailer(conf GoMailConfig) *Mailer {
 	return &Mailer{
-		conf: conf, dialer: *mail.NewDialer(conf.Host, conf.Port, conf.Username, conf.Password),
+		conf: conf, host: conf.Host, port: conf.Port, username: conf.Username, password: conf.Password,
+		smtp:    SMTPOptions{SSL: conf.Port == 465},
 		timeout: 10 * time.Second,
+	}
+}
+
+func (m *Mailer) legacyDialer() mail.Dialer {
+	return mail.Dialer{
+		Host: m.host, Port: m.port, Username: m.username, Password: m.password,
+		Auth: m.smtp.Auth, SSL: m.smtp.SSL, TLSConfig: m.smtp.TLSConfig, LocalName: m.smtp.LocalName,
 	}
 }
 
@@ -57,14 +98,14 @@ func Open(conf GoMailConfig, opts ...Option) (*Mailer, error) {
 	for _, opt := range opts {
 		opt(m)
 	}
-	if strings.TrimSpace(m.dialer.Host) == "" || m.dialer.Port < 1 || m.dialer.Port > 65535 {
+	if strings.TrimSpace(m.host) == "" || m.port < 1 || m.port > 65535 {
 		return nil, errors.New("gomail: valid SMTP host and port are required")
 	}
 	if m.timeout < 0 {
 		return nil, errors.New("gomail: SMTP timeout must be nonnegative")
 	}
-	if m.dialer.TLSConfig != nil {
-		m.dialer.TLSConfig = m.dialer.TLSConfig.Clone()
+	if m.smtp.TLSConfig != nil {
+		m.smtp.TLSConfig = m.smtp.TLSConfig.Clone()
 	}
 	if m.log == nil {
 		m.log = gologger.Fallback("GoMail")
@@ -73,9 +114,12 @@ func Open(conf GoMailConfig, opts ...Option) (*Mailer, error) {
 	return m, nil
 }
 
-// Dialer returns a copy of the underlying gomail dialer configuration.
+// Dialer returns the SMTP settings as a gopkg.in/gomail.v2 Dialer.
+//
+// Deprecated: the mailer no longer uses gomail.v2; GoMailConfig and
+// WithSMTPOptions hold these settings.
 func (m *Mailer) Dialer() mail.Dialer {
-	dialer := m.dialer
+	dialer := m.legacyDialer()
 	if dialer.TLSConfig != nil {
 		dialer.TLSConfig = dialer.TLSConfig.Clone()
 	}
@@ -104,8 +148,7 @@ func (m *Mailer) withSMTP(ctx context.Context, action func(*smtp.Client) error) 
 		ctx, cancel = context.WithTimeout(ctx, m.timeout)
 		defer cancel()
 	}
-	host := m.dialer.Host
-	socket, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(m.dialer.Port)))
+	socket, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(m.host, strconv.Itoa(m.port)))
 	if err != nil {
 		return fmt.Errorf("gomail: dial: %w", err)
 	}
@@ -125,27 +168,27 @@ func (m *Mailer) withSMTP(ctx context.Context, action func(*smtp.Client) error) 
 }
 
 func (m *Mailer) runSMTP(socket net.Conn, action func(*smtp.Client) error) error {
-	d := m.dialer
-	tlsConfig := &tls.Config{ServerName: d.Host}
-	if d.TLSConfig != nil {
-		tlsConfig = d.TLSConfig.Clone()
+	o := m.smtp
+	tlsConfig := &tls.Config{ServerName: m.host}
+	if o.TLSConfig != nil {
+		tlsConfig = o.TLSConfig.Clone()
 		if tlsConfig.ServerName == "" {
-			tlsConfig.ServerName = d.Host
+			tlsConfig.ServerName = m.host
 		}
 	}
-	if d.SSL {
+	if o.SSL {
 		socket = tls.Client(socket, tlsConfig)
 	}
-	client, err := smtp.NewClient(socket, d.Host)
+	client, err := smtp.NewClient(socket, m.host)
 	if err != nil {
 		return err
 	}
-	if d.LocalName != "" {
-		if err := client.Hello(d.LocalName); err != nil {
+	if o.LocalName != "" {
+		if err := client.Hello(o.LocalName); err != nil {
 			return err
 		}
 	}
-	if !d.SSL {
+	if !o.SSL {
 		if ok, _ := client.Extension("STARTTLS"); ok {
 			if err := client.StartTLS(tlsConfig); err != nil {
 				return err
@@ -162,28 +205,27 @@ func (m *Mailer) runSMTP(socket net.Conn, action func(*smtp.Client) error) error
 }
 
 func (m *Mailer) authenticate(client *smtp.Client) error {
-	d := m.dialer
-	if d.Auth != nil {
-		return client.Auth(d.Auth)
+	if m.smtp.Auth != nil {
+		return client.Auth(m.smtp.Auth)
 	}
-	if d.Username == "" {
+	if m.username == "" {
 		return nil
 	}
 	_, auths := client.Extension("AUTH")
 	for _, mechanism := range strings.Fields(auths) {
 		if mechanism == "CRAM-MD5" {
-			return client.Auth(smtp.CRAMMD5Auth(d.Username, d.Password))
+			return client.Auth(smtp.CRAMMD5Auth(m.username, m.password))
 		}
 	}
 	for _, mechanism := range strings.Fields(auths) {
 		if mechanism == "PLAIN" {
-			return client.Auth(smtp.PlainAuth("", d.Username, d.Password, d.Host))
+			return client.Auth(smtp.PlainAuth("", m.username, m.password, m.host))
 		}
 	}
 	return errors.New("SMTP server does not offer CRAM-MD5 or PLAIN authentication")
 }
 
-func sendSMTP(c *smtp.Client, from string, to []string, msg io.WriterTo) error {
+func sendSMTP(c *smtp.Client, from string, to []string, data []byte) error {
 	if err := c.Mail(from); err != nil {
 		return err
 	}
@@ -196,7 +238,7 @@ func sendSMTP(c *smtp.Client, from string, to []string, msg io.WriterTo) error {
 	if err != nil {
 		return err
 	}
-	if _, err := msg.WriteTo(w); err != nil {
+	if _, err := w.Write(data); err != nil {
 		return err
 	}
 	return w.Close()
