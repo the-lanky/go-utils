@@ -22,6 +22,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | F2 | gorabbit `RetryInterval`, `WithPublishTimeout`, no retry on encode errors | **Done**: merged in PR #34 |
 | F3 | Opt-in AES-GCM (`WithAEAD`) in goencrypt and gorabbit | **Done**: merged in PR #36 |
 | N2 | Dependency refresh and monthly Dependabot | **Done**: merged in PR #40 |
+| N6 | MinIO and Mailpit integration tests for gominio, gos3 and gomail | In progress |
 
 Update this table in the PR that changes it.
 
@@ -248,9 +249,16 @@ Nothing exports traces or metrics. Logs carry `requestId`, but there are no span
 
 Open questions: OpenTelemetry only, or Prometheus metrics too? go-utils is one module, so every new dependency reaches every user: put it behind options in the existing packages, or in a separate package (or module) that hooks into them? Which signals first (HTTP server, outbound HTTP, database)?
 
-### N6. MinIO and SMTP integration tests
+### N6. MinIO and SMTP integration tests (in progress)
 
-gominio, gos3 and gomail have unit tests only (DEVELOPMENT.md). Unit coverage is 33% for gominio. A MinIO container covers gominio and the S3-compatible paths of gos3; an SMTP catcher (such as Mailpit) covers gomail.
+gominio, gos3 and gomail had unit tests only (33% unit coverage for gominio).
+
+Decided with the maintainer (2026-12-22):
+- One MinIO container covers both gominio and gos3 (`GOMINIO_TEST_URL`, `GOS3_TEST_URL`): Ping, upload, read back, the missing-object error, and gos3's `PresignGet` fetched over HTTP. The official MinIO images can no longer be pulled, so DEVELOPMENT.md uses `chainguard/minio`.
+- gomail sends to Mailpit (`GOMAIL_TEST_SMTP`, `GOMAIL_TEST_MAILPIT`) and reads each message back through its HTTP API: Ping, sending with an attachment, and a rendered `RenderHTMLTemplate` body with escaped values.
+- The local RabbitMQ container failing to start (`.erlang.cookie: eacces` on Docker Desktop) is out of scope.
+
+The Mailpit test found that every message carried two `Content-Type` headers, which hid attachments. That was fixed separately in PR #42.
 
 ### N7. v4 plan
 
