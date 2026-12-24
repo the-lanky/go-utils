@@ -7,6 +7,7 @@ import (
 	"mime"
 	"mime/multipart"
 	"net/mail"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,5 +167,139 @@ func TestSubjectCannotInjectHeaders(t *testing.T) {
 	}
 	if parsed.Header.Get("Bcc") != "" {
 		t.Fatal("a CRLF in the subject must not start a new header")
+	}
+}
+
+// partTree describes a MIME entity as "type[child,child]" for comparison.
+func partTree(t *testing.T, header textproto.MIMEHeader, body io.Reader) string {
+	t.Helper()
+	mediaType, params, err := mime.ParseMediaType(header.Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(mediaType, "multipart/") {
+		if id := header.Get("Content-Id"); id != "" {
+			return mediaType + id
+		}
+		return mediaType
+	}
+	r := multipart.NewReader(body, params["boundary"])
+	var children []string
+	for {
+		part, err := r.NextRawPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		children = append(children, partTree(t, part.Header, part))
+	}
+	return mediaType + "[" + strings.Join(children, ",") + "]"
+}
+
+func TestMessageStructure(t *testing.T) {
+	dir := t.TempDir()
+	logo := filepath.Join(dir, "logo.png")
+	report := filepath.Join(dir, "report.pdf")
+	for _, f := range []string{logo, report} {
+		if err := os.WriteFile(f, []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &Mailer{conf: GoMailConfig{From: "from@example.com"}}
+	to := []string{"to@example.com"}
+	tests := map[string]struct {
+		msg  Message
+		want string
+	}{
+		"html":             {Message{To: to}, "text/html"},
+		"text":             {Message{To: to, Text: "hi"}, "multipart/alternative[text/plain,text/html]"},
+		"inline":           {Message{To: to, Inline: []string{logo}}, "multipart/related[text/html,image/png<logo.png>]"},
+		"attachment":       {Message{To: to, Attachments: []string{report}}, "multipart/mixed[text/html,application/pdf]"},
+		"text and inline":  {Message{To: to, Text: "hi", Inline: []string{logo}}, "multipart/alternative[text/plain,multipart/related[text/html,image/png<logo.png>]]"},
+		"everything":       {Message{To: to, Text: "hi", Inline: []string{logo}, Attachments: []string{report}}, "multipart/mixed[multipart/alternative[text/plain,multipart/related[text/html,image/png<logo.png>]],application/pdf]"},
+		"text, attachment": {Message{To: to, Text: "hi", Attachments: []string{report}}, "multipart/mixed[multipart/alternative[text/plain,text/html],application/pdf]"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			out, err := m.message(tc.msg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := mail.ReadMessage(bytes.NewReader(out.data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := partTree(t, textproto.MIMEHeader(parsed.Header), parsed.Body); got != tc.want {
+				t.Fatalf("structure = %s\n          want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMessageRecipients(t *testing.T) {
+	m := &Mailer{conf: GoMailConfig{From: "from@example.com"}}
+	out, err := m.message(Message{
+		To:      []string{"Ada <ada@example.com>"},
+		Cc:      []string{"Bob <bob@example.com>"},
+		Bcc:     []string{"audit@example.com"},
+		ReplyTo: "Support <support@example.com>",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(out.to, ","); got != "ada@example.com,bob@example.com,audit@example.com" {
+		t.Fatalf("envelope recipients = %s", got)
+	}
+	if bytes.Contains(out.data, []byte("audit@example.com")) || bytes.Contains(bytes.ToLower(out.data), []byte("bcc")) {
+		t.Fatal("Bcc must not appear in the message")
+	}
+	parsed, err := mail.ReadMessage(bytes.NewReader(out.data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for header, want := range map[string]string{"Cc": "bob@example.com", "Reply-To": "support@example.com"} {
+		list, err := parsed.Header.AddressList(header)
+		if err != nil || len(list) != 1 || list[0].Address != want {
+			t.Fatalf("%s = %v (%v), want %s", header, list, err, want)
+		}
+	}
+
+	// Bcc alone is enough; the message then has no To header.
+	out, err = m.message(Message{Bcc: []string{"a@example.com", "b@example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(out.to, ",") != "a@example.com,b@example.com" || bytes.Contains(out.data, []byte("\r\nTo:")) {
+		t.Fatalf("Bcc-only message: envelope %q, data %q", out.to, out.data)
+	}
+}
+
+func TestMessageRejectsBadNewFields(t *testing.T) {
+	dir := t.TempDir()
+	spaced := filepath.Join(dir, "my logo.png")
+	if err := os.WriteFile(spaced, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := &Mailer{conf: GoMailConfig{From: "from@example.com"}}
+	to := []string{"to@example.com"}
+	tests := map[string]struct {
+		msg  Message
+		want string
+	}{
+		"bad cc":             {Message{To: to, Cc: []string{"nope"}}, "invalid Cc address"},
+		"bad bcc":            {Message{To: to, Bcc: []string{"nope"}}, "invalid Bcc address"},
+		"bad reply-to":       {Message{To: to, ReplyTo: "nope"}, "invalid ReplyTo address"},
+		"missing inline":     {Message{To: to, Inline: []string{filepath.Join(dir, "gone.png")}}, "inline image"},
+		"inline name spaces": {Message{To: to, Inline: []string{spaced}}, "Content-ID"},
+		"no recipients":      {Message{}, "no recipients"},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			if _, err := m.message(tc.msg); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want an error containing %q, got %v", tc.want, err)
+			}
+		})
 	}
 }

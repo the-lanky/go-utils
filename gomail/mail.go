@@ -24,14 +24,30 @@ type GoMailConfig struct {
 //
 // Deprecated: use Message with Mailer.Send.
 type SendMailOption struct {
-	Subject     string
-	Body        string
-	To          []string
-	From        string
+	Subject string
+	// Body is the HTML body.
+	Body string
+	// To, Cc and Bcc are the recipients; a message needs at least one.
+	// Bcc addresses receive the message but never appear in its headers.
+	To []string
+	// From is the sender. GoMailConfig.From is used when it is empty.
+	From string
+	// Attachments are paths of files to attach.
 	Attachments []string
+	// Text is an optional plain-text version of Body. When set, the message
+	// carries both, and mail clients show the one they prefer.
+	Text string
+	Cc   []string
+	Bcc  []string
+	// ReplyTo is the address replies go to, when it differs from From.
+	ReplyTo string
+	// Inline are paths of images shown inside Body. The HTML refers to each
+	// by its file name: <img src="cid:logo.png"> for "assets/logo.png".
+	Inline []string
 }
 
-// Message contains the headers, HTML body, and paths of files to attach.
+// Message is an email for Mailer.Send: headers, an HTML body with an
+// optional plain-text version, attachments and inline images.
 type Message SendMailOption
 
 var defaultMailer atomic.Pointer[Mailer]
