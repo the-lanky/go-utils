@@ -25,6 +25,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | N6 | MinIO and Mailpit integration tests for gominio, gos3 and gomail | **Done**: merged in PR #43 |
 | N3 | gomail builds messages with the standard library; `WithSMTPOptions`; `Text`, `Cc`, `Bcc`, `ReplyTo`, `Inline` | **Done**: merged in PRs #45 and #46 |
 | N4 | `gostorage.Bucket` for gominio and gos3: put, get, stat, delete, list, presign | **Done**: merged in PR #48 |
+| N7 | v4 plan written down (no code; no date) | In review: PR #50 |
 
 Update this table in the PR that changes it.
 
@@ -270,11 +271,42 @@ Decided with the maintainer (2026-12-22):
 
 The Mailpit test found that every message carried two `Content-Type` headers, which hid attachments. That was fixed separately in PR #42.
 
-### N7. v4 plan
+### N7. v4 plan (in review, PR #50)
 
-Write down what v4 does, without building it yet:
-- Remove the 21 deprecated identifiers in gopostgres, gomail, gominio, gos3 and gorabbit (for example `InitGoMinio`, `InitGoS3`, `SendMailOption`, `RenderTemplate`, `RetryDelay`), plus gomail's `WithDialerOptions` and `Mailer.Dialer()` from N3. That drops the `gopkg.in/gomail.v2` dependency.
-- Make AES-GCM the default in goencrypt and gorabbit (decided in F3).
-- Change goredis `New(conf, log, withDebug bool)` to take options like `Open`?
+What the next major version changes. Nothing here is built yet, and v4 has no date: it happens when the maintainer decides, and the list can grow until then. Deprecated APIs keep working in v3. The draft upgrade guide is in [UPGRADING](UPGRADING.md#upgrading-from-v3-planned).
 
-Open question: is there anything else worth breaking while the major version changes?
+Decided with the maintainer (2026-12-24):
+
+**Module.** The import path becomes `github.com/the-lanky/go-utils/v4`.
+
+**Remove the 23 deprecated identifiers.**
+
+| Package | Removed | Replacement (already in v3) |
+|---|---|---|
+| gopostgres | `GoPostgresConnection`, `SetupPostgreConnection`, `GetPostgreConnection` | `Register`, `Connection` |
+| gopostgres | `GoPostgresTransaction`, `SetupPostgreTransaction`, `GetPostgreTransaction`, `GoTransaction` | `Transaction`, `NewGoPostgresTransaction` |
+| gomail | `SendMailOption`, `Init`, `NewEmail`, `SendMailOption.LoadTemplate`, `SendMailOption.SendMail` | `Open`, `Message`, `Mailer.RenderHTMLTemplate`, `Mailer.Send` |
+| gomail | `Mailer.RenderTemplate` | `Mailer.RenderHTMLTemplate` |
+| gomail | `WithDialerOptions`, `Mailer.Dialer` | `WithSMTPOptions` |
+| gominio | `GoMinioClient`, `InitGoMinio` | `Open` or `New` |
+| gos3 | `GoS3Client`, `InitGoS3` | `Open` or `New` |
+| gorabbit | `GoRabbit`, `New` (the legacy client), its `Listen` | `Open`, `*Client`, `Consume` |
+| gorabbit | `GoRabbitPublisherOption.RetryDelay` | `RetryInterval` |
+
+Removing gomail's two dialer functions drops the `gopkg.in/gomail.v2` dependency. With `SendMailOption` gone, `gomail.Message` becomes a struct of its own with the same fields.
+
+**One constructor shape.** Every client follows AGENTS.md: `Open(ctx, cfg, log, opts...) (T, error)`, and `New` with the same arguments, which logs fatally instead of returning an error.
+- gopostgres: `Open` and `New` lose the `isProduction bool` argument. It only chose the nil-logger fallback's format; `gologger.SetFallback(gologger.SetIsProduction(true))` does that for every package.
+- goredis: `New(conf, log, withDebug bool)` becomes `New(ctx, conf, log, opts...)`; use `WithDebug(true)`.
+- gorabbit: `New` becomes the fatal form of `Open` and returns `*Client`.
+- gomail: `Open(conf, opts...)` becomes `Open(ctx, conf, log, opts...)` (`WithLogger` goes), and gains a `New`.
+- gominio and gos3 already fit.
+
+**Storage only through gostorage.** One way to do each thing: `Bucket(name)` replaces
+- gominio's `UploadFile`, `GetObject`, `GetFile`, `ExtractFileInfo` and `MExtractFileInfo`;
+- gos3's `UploadFile`, `GetFile` and `PresignGet`.
+
+**goencrypt.**
+- `New(secret, opts...)` returns `(GoEncrypt, error)` instead of panicking on a bad key length. `MustNew` keeps the panicking form for startup code.
+- AES-GCM becomes the default for encrypting, in goencrypt and gorabbit (decided in F3). `Decrypt` keeps reading both formats. A `WithLegacyCFB()` option keeps writing the old format while older readers are still running, and `WithAEAD()` goes.
+

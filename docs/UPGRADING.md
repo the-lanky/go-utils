@@ -1,5 +1,93 @@
 # Upgrading go-utils
 
+## Upgrading from v3 (planned)
+
+> **Not released.** This is the plan for v4, which has no date yet. The
+> details may still change; see N7 in [the roadmap](ROADMAP.md).
+> Steps marked **v3 today** already work on v3, so you can make them now and
+> have less to do when v4 arrives.
+
+Change imports from `.../go-utils/v3/...` to `.../go-utils/v4/...`, then
+check the changes below.
+
+### Deprecated APIs are removed
+
+Every identifier listed under [Deprecated in v3](#deprecated-in-v3) is gone:
+the gopostgres connection maps and `Setup*`/`Get*` helpers, gomail's
+`SendMailOption`, `Init`, `NewEmail`, `RenderTemplate`, `WithDialerOptions`
+and `Dialer`, gominio's `InitGoMinio`, gos3's `InitGoS3`, and gorabbit's
+legacy `New`, `GoRabbit`, `Listen` and `RetryDelay`. **v3 today:** move to the
+replacement in that table; `go vet` and your editor flag every deprecated use.
+
+`gomail.Message` keeps its fields but is no longer the same type as
+`SendMailOption`, so a conversion between the two stops compiling.
+
+### Constructors have one shape
+
+Every client takes `Open(ctx, cfg, log, opts...)`, and `New` takes the same
+arguments and logs fatally instead of returning an error.
+
+```go
+// gopostgres: isProduction is gone. It only picked the nil-logger fallback's
+// format; set that once for every package instead.
+db, err := gopostgres.Open(ctx, true, cfg, log)  // v3
+gologger.SetFallback(gologger.SetIsProduction(true))
+db, err := gopostgres.Open(ctx, cfg, log)        // v4
+
+// goredis
+rdb := goredis.New(cfg, log, true)                       // v3
+rdb := goredis.New(ctx, cfg, log, goredis.WithDebug(true)) // v4
+
+// gorabbit: New is the fatal form of Open and returns *Client.
+client := gorabbit.New(ctx, cfg, log, gorabbit.WithManualAck()) // v4
+
+// gomail: Open takes ctx and log like the others; WithLogger goes.
+mailer, err := gomail.Open(cfg, gomail.WithLogger(log)) // v3
+mailer, err := gomail.Open(ctx, cfg, log)               // v4
+```
+
+**v3 today:** for goredis and gorabbit, use `Open` (it already has the v4
+shape). gominio and gos3 don't change.
+
+### Storage goes through gostorage
+
+gominio's `UploadFile`, `GetObject`, `GetFile`, `ExtractFileInfo` and
+`MExtractFileInfo`, and gos3's `UploadFile`, `GetFile` and `PresignGet`, are
+removed. Use the bucket handle. **Next v3 release:** `Bucket(name)` and
+`gostorage` are on `main` and ship in the next v3 minor release.
+
+```go
+// v3 (removed in v4)
+res, err := minioClient.UploadFile(ctx, "docs", "a.pdf", buf, size, "application/pdf")
+link, err := s3Client.PresignGet(ctx, "files", "a.pdf", time.Hour)
+
+// next v3 release and v4
+files := minioClient.Bucket("")
+info, err := files.Put(ctx, "docs/a.pdf", r, size, "application/pdf")
+link, err := s3Client.Bucket("files").PresignGet(ctx, "a.pdf", time.Hour)
+```
+
+gominio keys change shape: `UploadFile(ctx, location, key, ...)` stored the
+object at `location/key`, so pass that joined path as the `Bucket` key.
+
+### goencrypt returns errors and defaults to AES-GCM
+
+`New` returns an error instead of panicking on a bad key length. `MustNew`
+keeps the old behaviour for startup code.
+
+```go
+enc := goencrypt.New(secret)          // v3: panics on a bad key
+enc, err := goencrypt.New(secret)     // v4
+enc := goencrypt.MustNew(secret)      // v4: panics on a bad key
+```
+
+Encrypting uses AES-GCM by default, in goencrypt and gorabbit, and the
+`WithAEAD()` options go. `Decrypt` still reads both formats. If some readers
+still run v3 releases older than v3.2.0, which can't read AES-GCM, pass
+`WithLegacyCFB()` until they are upgraded. **v3 today:** upgrade every reader
+to v3.2.0 or later, then turn on `WithAEAD()` where you encrypt; after that,
+v4's default changes nothing for you.
+
 ## Upgrading from v2
 
 Change imports from `.../go-utils/v2/...` to `.../go-utils/v3/...`, then
