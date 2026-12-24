@@ -24,6 +24,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | N2 | Dependency refresh and monthly Dependabot | **Done**: merged in PR #40 |
 | N6 | MinIO and Mailpit integration tests for gominio, gos3 and gomail | **Done**: merged in PR #43 |
 | N3 | gomail builds messages with the standard library; `WithSMTPOptions`; `Text`, `Cc`, `Bcc`, `ReplyTo`, `Inline` | **Done**: merged in PRs #45 and #46 |
+| N4 | `gostorage.Bucket` for gominio and gos3: put, get, stat, delete, list, presign | In progress |
 
 Update this table in the PR that changes it.
 
@@ -242,11 +243,15 @@ Decided with the maintainer (2026-12-23):
 - Two PRs. First a straight swap with no new features, then new message fields: a plain-text alternative (`Message.Text`), `Cc`, `Bcc`, `ReplyTo` and inline images.
 - Part 2: `Text` makes a `multipart/alternative`, `Inline` a `multipart/related`, and both nest inside `multipart/mixed` when there are attachments. Bcc goes on the SMTP envelope only. An inline image's Content-ID is its file name, so the name is limited to letters, digits and `. _ -`. A message now needs a recipient in any of `To`, `Cc` or `Bcc`, not necessarily `To`.
 
-### N4. Storage parity
+### N4. Storage parity (in progress)
 
-gos3 has `PresignGet`; gominio doesn't. Neither has delete, exists/stat, list or presigned upload, so services reach for the raw client for common tasks.
+gos3 had `PresignGet`; gominio didn't. Neither had delete, stat, list or presigned upload, so services reached for the raw client for common tasks.
 
-Open questions: which methods (Delete, Stat, List, PresignPut, PresignGet for gominio)? A shared interface both clients satisfy (for example in a small `gostorage` package), or only matching method names?
+Decided with the maintainer (2026-12-24):
+- New stdlib-only package `gostorage` with a `Bucket` interface: `Put` (from an `io.Reader`, size `-1` when unknown), `Get`, `Stat`, `Delete`, `List` (an `iter.Seq2` that pages as it goes), `PresignGet` and `PresignPut`. `ErrNotFound` matches missing objects with `errors.Is` and keeps the SDK error.
+- Each client returns a bucket handle, `Bucket(name)`, and the methods take only a key. gominio uses the name as is (empty means `ProjectName`); gos3 applies its usual `ProjectName`-suffix rule. A shared (bucket, key) signature was rejected: `bucket` means different things in the two packages, and the methods would clash with gos3's existing `PresignGet`. Existing methods are unchanged.
+- One conformance suite (`internal/storagetest`) runs against both clients in the MinIO integration tests.
+- gos3's upload manager stays until `feature/s3/transfermanager` reaches v1 (v0.6.10 on 2026-12-24). The gos3 `Put` uses the manager too, since a plain `PutObject` can't stream a reader that can't seek over plain HTTP.
 
 ### N5. Observability
 

@@ -72,6 +72,20 @@ The bucket argument is joined to `ProjectName` with `-`: with
   after reading.
 - `PresignGet(ctx, bucket, key, expiry)` returns a temporary download URL.
 
+## gostorage.Bucket
+
+`Bucket(name)` returns a handle that satisfies
+[`gostorage.Bucket`](../../gostorage/README.md): `Put` from any `io.Reader`,
+`Get`, `Stat`, `Delete`, `List` by prefix, `PresignGet` and `PresignPut`. The
+bucket is named like the other methods: `ProjectName` and `name` joined with
+`-`, or `ProjectName` alone when `name` is empty. `Put` uses the upload
+manager, so it accepts readers that can't seek and an unknown size (`-1`).
+
+```go
+files := client.Bucket("files") // "<ProjectName>-files"
+link, err := files.PresignPut(ctx, "uploads/avatar.png", 10*time.Minute)
+```
+
 ## Lifecycle
 
 `Ping` calls `HeadBucket` on `ProjectName`, or on the full bucket name given

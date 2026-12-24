@@ -82,6 +82,18 @@ All objects go in the `ProjectName` bucket. The `location` argument of
   file and returns it open. Close it and remove it when finished. Prefer
   `GetObject` unless you need a real file.
 
+## gostorage.Bucket
+
+`Bucket(name)` returns a handle that satisfies
+[`gostorage.Bucket`](../gostorage/README.md): `Put` from any `io.Reader`,
+`Get`, `Stat`, `Delete`, `List` by prefix, `PresignGet` and `PresignPut`. An
+empty name means the `ProjectName` bucket; any other name is used as is.
+
+```go
+files := client.Bucket("")
+info, err := files.Stat(ctx, "docs/hello.txt") // errors.Is(err, gostorage.ErrNotFound)
+```
+
 ## Lifecycle
 
 `Ping` checks that the bucket exists with `BucketExists`. `Close` closes

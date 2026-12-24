@@ -170,8 +170,8 @@ func (g *Client) GetFile(ctx context.Context, bucket, key string) (io.ReadCloser
 // PresignGet returns a URL for downloading an object. Expiry must be at
 // least one second and at most seven days.
 func (g *Client) PresignGet(ctx context.Context, bucket, key string, expiry time.Duration) (string, error) {
-	if expiry < time.Second || expiry > 7*24*time.Hour {
-		return "", fmt.Errorf("gos3: presign expiry must be between one second and seven days")
+	if err := checkExpiry(expiry); err != nil {
+		return "", err
 	}
 	dest := bucketName(g.conf.ProjectName, bucket)
 	res, err := s3.NewPresignClient(g.client).PresignGetObject(ctx, &s3.GetObjectInput{
@@ -230,4 +230,11 @@ func bucketName(projectName, bucket string) string {
 	default:
 		return projectName + "-" + bucket
 	}
+}
+
+func checkExpiry(expiry time.Duration) error {
+	if expiry < time.Second || expiry > 7*24*time.Hour {
+		return fmt.Errorf("gos3: presign expiry must be between one second and seven days")
+	}
+	return nil
 }
