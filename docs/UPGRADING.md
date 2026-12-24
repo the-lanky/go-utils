@@ -53,15 +53,15 @@ shape). gominio and gos3 don't change.
 
 gominio's `UploadFile`, `GetObject`, `GetFile`, `ExtractFileInfo` and
 `MExtractFileInfo`, and gos3's `UploadFile`, `GetFile` and `PresignGet`, are
-removed. Use the bucket handle. **Next v3 release:** `Bucket(name)` and
-`gostorage` are on `main` and ship in the next v3 minor release.
+removed. Use the bucket handle. **v3.3.0 and later:** `Bucket(name)` and
+`gostorage` already work.
 
 ```go
 // v3 (removed in v4)
 res, err := minioClient.UploadFile(ctx, "docs", "a.pdf", buf, size, "application/pdf")
 link, err := s3Client.PresignGet(ctx, "files", "a.pdf", time.Hour)
 
-// next v3 release and v4
+// v3.3.0 and later, and v4
 files := minioClient.Bucket("")
 info, err := files.Put(ctx, "docs/a.pdf", r, size, "application/pdf")
 link, err := s3Client.Bucket("files").PresignGet(ctx, "a.pdf", time.Hour)
@@ -82,7 +82,7 @@ Topics: map[string]gorabbit.ConsumerFunc{"order.created": func(msg amqp091.Deliv
 Topics: map[string]gorabbit.ConsumerFunc{"order.created": func(ctx context.Context, msg amqp091.Delivery) error { ... }}
 ```
 
-**Next v3 release:** register handlers in `Queue.Handlers` with
+**v3.3.0 and later:** register handlers in `Queue.Handlers` with
 `HandlerFunc`, which already has the v4 signature; moving them to `Topics` in
 v4 is then a rename.
 
@@ -202,7 +202,7 @@ you turn it on: the default output is byte-for-byte the old format.
 `goencrypt.ErrAuthFailed` with `errors.Is`, and their text changed. AES-GCM
 becomes the default in the next major version.
 
-### gomail builds messages without gomail.v2 (next release)
+### gomail builds messages without gomail.v2 (v3.3.0)
 
 gomail now formats messages with the standard library instead of
 `gopkg.in/gomail.v2`. The SMTP conversation is unchanged. What you may
@@ -230,7 +230,7 @@ your own pace; the old one stays until a major version.
 | gos3 | `InitGoS3`, `GoS3Client` | `Open` and keep the `*Client` |
 | gomail | `Init`, `NewEmail`, `SendMailOption.LoadTemplate`, `SendMail` | `Open`, `Message`, `Mailer.RenderHTMLTemplate`, `Mailer.Send` |
 | gomail | `Mailer.RenderTemplate` (v3.2.0) | `Mailer.RenderHTMLTemplate`, which HTML-escapes values (see below) |
-| gomail | `WithDialerOptions`, `Mailer.Dialer` (next release) | `WithSMTPOptions` with `SMTPOptions{TLSConfig, SSL, Auth, LocalName}`; host, port and credentials stay in `GoMailConfig` |
+| gomail | `WithDialerOptions`, `Mailer.Dialer` (v3.3.0) | `WithSMTPOptions` with `SMTPOptions{TLSConfig, SSL, Auth, LocalName}`; host, port and credentials stay in `GoMailConfig` |
 | gorabbit | `New`, `GoRabbit`, `Listen` | `Open`, `*Client`, `Consume` in a `goapp.Background` worker |
 | gorabbit | `GoRabbitPublisherOption.RetryDelay` (v3.2.0) | `RetryInterval`, a `time.Duration` (`RetryDelay: 500` becomes `RetryInterval: 500 * time.Millisecond`) |
 
