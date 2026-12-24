@@ -24,7 +24,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | N2 | Dependency refresh and monthly Dependabot | **Done**: merged in PR #40 |
 | N6 | MinIO and Mailpit integration tests for gominio, gos3 and gomail | **Done**: merged in PR #43 |
 | N3 | gomail builds messages with the standard library; `WithSMTPOptions`; `Text`, `Cc`, `Bcc`, `ReplyTo`, `Inline` | **Done**: merged in PRs #45 and #46 |
-| N4 | `gostorage.Bucket` for gominio and gos3: put, get, stat, delete, list, presign | In review: PR #48 |
+| N4 | `gostorage.Bucket` for gominio and gos3: put, get, stat, delete, list, presign | **Done**: merged in PR #48 |
 
 Update this table in the PR that changes it.
 
@@ -243,7 +243,7 @@ Decided with the maintainer (2026-12-23):
 - Two PRs. First a straight swap with no new features, then new message fields: a plain-text alternative (`Message.Text`), `Cc`, `Bcc`, `ReplyTo` and inline images.
 - Part 2: `Text` makes a `multipart/alternative`, `Inline` a `multipart/related`, and both nest inside `multipart/mixed` when there are attachments. Bcc goes on the SMTP envelope only. An inline image's Content-ID is its file name, so the name is limited to letters, digits and `. _ -`. A message now needs a recipient in any of `To`, `Cc` or `Bcc`, not necessarily `To`.
 
-### N4. Storage parity (in review, PR #48)
+### N4. Storage parity (merged, PR #48)
 
 gos3 had `PresignGet`; gominio didn't. Neither had delete, stat, list or presigned upload, so services reached for the raw client for common tasks.
 
