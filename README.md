@@ -119,6 +119,7 @@ Each package has its own guide. Pick only the ones you need.
 | [`goconfig`](goconfig/README.md) | Load config from defaults, YAML, `.env` and env vars into a typed struct |
 | [`goapp`](goapp/README.md) | Fiber app with default middleware, health probes, workers and graceful shutdown |
 | [`gologger`](gologger/README.md) | Structured zap logging with request context and rotating JSON files |
+| [`gootel`](gootel/README.md) | OpenTelemetry traces and metrics for Fiber and gohttp, with the trace ID in logs |
 
 ### HTTP
 

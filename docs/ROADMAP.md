@@ -26,6 +26,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | N3 | gomail builds messages with the standard library; `WithSMTPOptions`; `Text`, `Cc`, `Bcc`, `ReplyTo`, `Inline` | **Done**: merged in PRs #45 and #46 |
 | N4 | `gostorage.Bucket` for gominio and gos3: put, get, stat, delete, list, presign | **Done**: merged in PR #48 |
 | N7 | v4 plan written down (no code; no date) | **Done**: merged in PR #50 |
+| N5 | `gootel`: OpenTelemetry traces and metrics (part 1 of 3: Fiber and gohttp) | In progress |
 
 Update this table in the PR that changes it.
 
@@ -254,11 +255,18 @@ Decided with the maintainer (2026-12-24):
 - One conformance suite (`internal/storagetest`) runs against both clients in the MinIO integration tests.
 - gos3's upload manager stays until `feature/s3/transfermanager` reaches v1 (v0.6.10 on 2026-12-24). The gos3 `Put` uses the manager too, since a plain `PutObject` can't stream a reader that can't seek over plain HTTP.
 
-### N5. Observability
+### N5. Observability (part 1 of 3 in progress)
 
-Nothing exports traces or metrics. Logs carry `requestId`, but there are no spans across Fiber, gohttp, GORM, Redis and RabbitMQ.
+Nothing exported traces or metrics. Logs carried `requestId`, but there were no spans across Fiber, gohttp, GORM, Redis and RabbitMQ.
 
-Open questions: OpenTelemetry only, or Prometheus metrics too? go-utils is one module, so every new dependency reaches every user: put it behind options in the existing packages, or in a separate package (or module) that hooks into them? Which signals first (HTTP server, outbound HTTP, database)?
+Decided with the maintainer (2026-12-24):
+- OpenTelemetry for traces and metrics, through the API only, so the service picks the backend.
+- A new package, `gootel`, in this module. It attaches to what the other packages already expose (`app.Fiber()` middleware, `client.HTTP().Transport`, `*gorm.DB`, `redis.UniversalClient`). The other packages stay free of OpenTelemetry, apart from small OTel-free hooks where one is missing. A service that doesn't import `gootel` compiles no OpenTelemetry code.
+- Instrumentation only: `gootel` never sets up the SDK, exporters or propagators. It uses the global providers, and its README says that without a propagator no trace crosses services.
+- Three PRs:
+  1. The package, incoming HTTP (`Middleware`, wrapping `github.com/gofiber/contrib/v3/otel`, plus `traceId` and `spanId` log fields), outgoing HTTP (`Transport`, wrapping `otelhttp`) and `WithLogFields`.
+  2. Postgres (the GORM OTel plugin) and Redis (redisotel).
+  3. RabbitMQ: trace context in message headers. gorabbit's `ConsumerFunc` has no `context.Context`, so this needs a gorabbit API addition, to be discussed first.
 
 ### N6. MinIO and SMTP integration tests (merged, PR #43)
 
