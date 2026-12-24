@@ -25,7 +25,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | N6 | MinIO and Mailpit integration tests for gominio, gos3 and gomail | **Done**: merged in PR #43 |
 | N3 | gomail builds messages with the standard library; `WithSMTPOptions`; `Text`, `Cc`, `Bcc`, `ReplyTo`, `Inline` | **Done**: merged in PRs #45 and #46 |
 | N4 | `gostorage.Bucket` for gominio and gos3: put, get, stat, delete, list, presign | **Done**: merged in PR #48 |
-| N7 | v4 plan written down (no code; no date) | In review: PR #50 |
+| N7 | v4 plan written down (no code; no date) | **Done**: merged in PR #50 |
 
 Update this table in the PR that changes it.
 
@@ -271,7 +271,7 @@ Decided with the maintainer (2026-12-22):
 
 The Mailpit test found that every message carried two `Content-Type` headers, which hid attachments. That was fixed separately in PR #42.
 
-### N7. v4 plan (in review, PR #50)
+### N7. v4 plan (merged, PR #50)
 
 What the next major version changes. Nothing here is built yet, and v4 has no date: it happens when the maintainer decides, and the list can grow until then. Deprecated APIs keep working in v3. The draft upgrade guide is in [UPGRADING](UPGRADING.md#upgrading-from-v3-planned).
 
