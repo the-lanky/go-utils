@@ -145,8 +145,9 @@ Each package has its own guide. Pick only the ones you need.
 | Package | What it does |
 |---|---|
 | [`gorabbit`](gorabbit/README.md) | RabbitMQ topics with manual ack, dead-lettering, concurrency and reconnect |
-| [`gominio`](gominio/README.md) | MinIO upload, download and streaming |
-| [`aws/gos3`](aws/gos3/README.md) | S3 upload, download and presigned URLs |
+| [`gominio`](gominio/README.md) | MinIO upload, download and streaming; a `gostorage.Bucket` |
+| [`aws/gos3`](aws/gos3/README.md) | S3 upload, download and presigned URLs; a `gostorage.Bucket` |
+| [`gostorage`](gostorage/README.md) | One object storage interface for MinIO and S3: put, get, stat, delete, list, presign |
 | [`gomail`](gomail/README.md) | SMTP with HTML templates |
 | [`goencrypt`](goencrypt/README.md) | AES encrypt/decrypt of JSON values, with opt-in AES-GCM |
 

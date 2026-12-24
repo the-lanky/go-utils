@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/minio/minio-go/v7"
+	"github.com/the-lanky/go-utils/v3/internal/storagetest"
 	"go.uber.org/zap"
 )
 
@@ -157,4 +158,9 @@ func TestIntegrationUploadToMissingBucket(t *testing.T) {
 	if _, err := c.UploadFile(ctx, "docs", "a.txt", []byte("a"), 1, "text/plain"); err == nil {
 		t.Fatal("UploadFile: want an error when the bucket does not exist")
 	}
+}
+
+func TestIntegrationBucketConformance(t *testing.T) {
+	c, _ := openTest(t)
+	storagetest.Run(t, c.Bucket(""))
 }

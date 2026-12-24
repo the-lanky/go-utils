@@ -15,6 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
+	"github.com/the-lanky/go-utils/v3/internal/storagetest"
 	"go.uber.org/zap"
 )
 
@@ -149,4 +150,9 @@ func TestIntegrationMissingObject(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.ErrorCode() != "NoSuchKey" {
 		t.Fatalf("GetFile: want a NoSuchKey error, got %v", err)
 	}
+}
+
+func TestIntegrationBucketConformance(t *testing.T) {
+	c := openTest(t)
+	storagetest.Run(t, c.Bucket("files"))
 }
