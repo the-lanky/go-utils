@@ -26,7 +26,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | N3 | gomail builds messages with the standard library; `WithSMTPOptions`; `Text`, `Cc`, `Bcc`, `ReplyTo`, `Inline` | **Done**: merged in PRs #45 and #46 |
 | N4 | `gostorage.Bucket` for gominio and gos3: put, get, stat, delete, list, presign | **Done**: merged in PR #48 |
 | N7 | v4 plan written down (no code; no date) | **Done**: merged in PR #50 |
-| N5 | `gootel`: OpenTelemetry traces and metrics for Fiber, gohttp, GORM, Redis and RabbitMQ | Parts 1 and 2 merged in PRs #52 and #53; part 3 in progress |
+| N5 | `gootel`: OpenTelemetry traces and metrics for Fiber, gohttp, GORM, Redis and RabbitMQ | Parts 1 and 2 merged in PRs #52 and #53; part 3 in review: PR #54 |
 
 Update this table in the PR that changes it.
 
@@ -255,7 +255,7 @@ Decided with the maintainer (2026-12-24):
 - One conformance suite (`internal/storagetest`) runs against both clients in the MinIO integration tests.
 - gos3's upload manager stays until `feature/s3/transfermanager` reaches v1 (v0.6.10 on 2026-12-24). The gos3 `Put` uses the manager too, since a plain `PutObject` can't stream a reader that can't seek over plain HTTP.
 
-### N5. Observability (parts 1 and 2 merged in PRs #52 and #53, part 3 in progress)
+### N5. Observability (parts 1 and 2 merged in PRs #52 and #53, part 3 in review, PR #54)
 
 Nothing exported traces or metrics. Logs carried `requestId`, but there were no spans across Fiber, gohttp, GORM, Redis and RabbitMQ.
 
