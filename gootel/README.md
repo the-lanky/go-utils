@@ -1,8 +1,8 @@
 # gootel
 
 OpenTelemetry traces and metrics for go-utils services: incoming HTTP
-requests in Fiber and outgoing requests through gohttp, with the trace ID in
-your logs.
+requests in Fiber, outgoing requests through gohttp, Postgres queries through
+GORM and Redis commands, with the trace ID in your logs.
 
 `github.com/the-lanky/go-utils/v3/gootel`
 
@@ -209,6 +209,65 @@ headers. A nil `base` means `http.DefaultTransport`.
 With gohttp, replace the transport on `client.HTTP()` before first use, as in
 the example above. That keeps gohttp's defaults, such as not following
 redirects, which a new `http.Client` passed with `WithHTTPClient` would lose.
+
+## Postgres (GORM)
+
+`GORM(db, opts...)` traces every query on a `*gorm.DB`. Call it once, before
+serving:
+
+```go
+pg, err := gopostgres.Open(ctx, prod, cfg, log)
+if err != nil {
+	return err
+}
+if err := gootel.GORM(pg.Database()); err != nil {
+	return err
+}
+```
+
+- One client span per statement, named after the operation and table
+  (`SELECT orders`), with `db.system.name`, `db.operation.name`,
+  `db.collection.name` and `db.query.text`.
+- **Query values are left out:** `db.query.text` holds the SQL with its `$1`
+  placeholders, so user data doesn't reach your telemetry backend. Pass
+  `gootel.WithQueryValues()` to record values, for example in development.
+- `gorm.ErrRecordNotFound` is not an error. Other errors are recorded on the
+  span with the database's message (pgx leaves out the `DETAIL` line that can
+  hold values).
+- Metrics: `db.client.operation.duration`, and the pool as
+  `db.client.connection.count` (by idle and used) and
+  `db.client.connection.max`.
+- Spans join the trace in the query's context, so run queries with
+  `db.WithContext(ctx)`. `gopostgres.Conn` and gorepo's `DB(ctx)` already do.
+- `WithTracerProvider` and `WithMeterProvider` use providers other than the
+  global ones.
+
+gootel has its own small GORM plugin instead of `gorm.io/plugin/opentelemetry`,
+which compiles the ClickHouse and MySQL drivers into every service that
+imports it.
+
+## Redis
+
+`Redis(client, opts...)` instruments a go-redis client with
+[`redisotel`](https://github.com/redis/go-redis/tree/master/extra/redisotel):
+
+```go
+rdb, err := goredis.Open(ctx, cfg, log)
+if err != nil {
+	return err
+}
+if err := gootel.Redis(rdb.Client()); err != nil {
+	return err
+}
+```
+
+- One client span per command (and per pipeline), plus the pool as
+  `db.client.connections.*` metrics.
+- **Command arguments are left out,** so values such as session tokens don't
+  reach your backend. Pass `redisotel.WithDBStatement(true)` to record them.
+- `opts` are redisotel's tracing options. Metrics use the global meter
+  provider; for other metrics options call `redisotel.InstrumentMetrics`
+  yourself instead.
 
 ## Your own spans
 
