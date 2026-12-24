@@ -119,7 +119,7 @@ Each package has its own guide. Pick only the ones you need.
 | [`goconfig`](goconfig/README.md) | Load config from defaults, YAML, `.env` and env vars into a typed struct |
 | [`goapp`](goapp/README.md) | Fiber app with default middleware, health probes, workers and graceful shutdown |
 | [`gologger`](gologger/README.md) | Structured zap logging with request context and rotating JSON files |
-| [`gootel`](gootel/README.md) | OpenTelemetry traces and metrics for Fiber, gohttp, GORM and Redis, with the trace ID in logs |
+| [`gootel`](gootel/README.md) | OpenTelemetry traces and metrics for Fiber, gohttp, GORM, Redis and RabbitMQ, with the trace ID in logs |
 
 ### HTTP
 
@@ -145,7 +145,7 @@ Each package has its own guide. Pick only the ones you need.
 
 | Package | What it does |
 |---|---|
-| [`gorabbit`](gorabbit/README.md) | RabbitMQ topics with manual ack, dead-lettering, concurrency and reconnect |
+| [`gorabbit`](gorabbit/README.md) | RabbitMQ topics with manual ack, dead-lettering, concurrency, reconnect and hooks |
 | [`gominio`](gominio/README.md) | MinIO upload, download and streaming; a `gostorage.Bucket` |
 | [`aws/gos3`](aws/gos3/README.md) | S3 upload, download and presigned URLs; a `gostorage.Bucket` |
 | [`gostorage`](gostorage/README.md) | One object storage interface for MinIO and S3: put, get, stat, delete, list, presign |

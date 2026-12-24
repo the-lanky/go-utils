@@ -65,7 +65,7 @@ func TestHandleDeliveryDecrypts(t *testing.T) {
 		return nil
 	}}
 
-	r.handleDelivery(context.Background(), topics, amqp091.Delivery{RoutingKey: "order.created", Body: enc})
+	r.handleDelivery(context.Background(), "q", Queue{Topics: topics}.handlers(), amqp091.Delivery{RoutingKey: "order.created", Body: enc})
 	if got != `{"id":"42"}` {
 		t.Fatalf("consumer got %q", got)
 	}

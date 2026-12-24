@@ -70,6 +70,22 @@ link, err := s3Client.Bucket("files").PresignGet(ctx, "a.pdf", time.Hour)
 gominio keys change shape: `UploadFile(ctx, location, key, ...)` stored the
 object at `location/key`, so pass that joined path as the `Bucket` key.
 
+### gorabbit handlers take a context
+
+`ConsumerFunc` gains a `context.Context`, and `Queue.Handlers` and
+`HandlerFunc` go, since every handler then has one.
+
+```go
+// v3
+Topics: map[string]gorabbit.ConsumerFunc{"order.created": func(msg amqp091.Delivery) error { ... }}
+// v4
+Topics: map[string]gorabbit.ConsumerFunc{"order.created": func(ctx context.Context, msg amqp091.Delivery) error { ... }}
+```
+
+**Next v3 release:** register handlers in `Queue.Handlers` with
+`HandlerFunc`, which already has the v4 signature; moving them to `Topics` in
+v4 is then a rename.
+
 ### goencrypt returns errors and defaults to AES-GCM
 
 `New` returns an error instead of panicking on a bad key length. `MustNew`

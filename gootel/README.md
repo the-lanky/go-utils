@@ -2,7 +2,7 @@
 
 OpenTelemetry traces and metrics for go-utils services: incoming HTTP
 requests in Fiber, outgoing requests through gohttp, Postgres queries through
-GORM and Redis commands, with the trace ID in your logs.
+GORM, Redis commands and RabbitMQ messages, with the trace ID in your logs.
 
 `github.com/the-lanky/go-utils/v3/gootel`
 
@@ -268,6 +268,40 @@ if err := gootel.Redis(rdb.Client()); err != nil {
 - `opts` are redisotel's tracing options. Metrics use the global meter
   provider; for other metrics options call `redisotel.InstrumentMetrics`
   yourself instead.
+
+## RabbitMQ
+
+`RabbitHooks(opts...)` returns gorabbit options that carry a trace from
+`Publish` to the handler in another service:
+
+```go
+rbt, err := gorabbit.Open(ctx, cfg, log, gootel.RabbitHooks()...)
+if err != nil {
+	return err
+}
+err = rbt.ConsumeQueues(ctx, gorabbit.Queue{
+	Name: "orders",
+	Handlers: map[string]gorabbit.HandlerFunc{
+		"order.created": func(ctx context.Context, msg amqp091.Delivery) error {
+			return orders.Create(ctx, msg.Body) // joins the publisher's trace
+		},
+	},
+})
+```
+
+- `Publish` starts a producer span (`publish order.created`) and writes the
+  trace context into the message headers with the global propagator.
+- Each consumed message gets a consumer span (`process orders`) that
+  continues that trace. Handlers in `Queue.Handlers` receive it in their
+  context, with `traceId` and `spanId` log fields, so their database and HTTP
+  calls join the trace. Handlers in `Queue.Topics` get no context; their
+  messages are still traced and timed.
+- Failed publishes (after retries) and failed handlers, including panics and
+  messages without a handler, are recorded as span errors.
+- Metrics: `messaging.client.operation.duration` for publishing and
+  `messaging.process.duration` for handling, by topic and outcome.
+- Both services need a propagator set (see
+  [Set up the SDK first](#set-up-the-sdk-first)).
 
 ## Your own spans
 

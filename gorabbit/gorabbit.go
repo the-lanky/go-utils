@@ -27,6 +27,12 @@ import (
 // yourself.
 type ConsumerFunc func(msg amqp091.Delivery) error
 
+// HandlerFunc handles one message like ConsumerFunc and also gets a context.
+// The context is cancelled when consuming stops, carries the messageId and
+// topic log fields, and carries whatever consume hooks add, such as the
+// publisher's trace. Pass it to the database and HTTP calls the handler makes.
+type HandlerFunc func(ctx context.Context, msg amqp091.Delivery) error
+
 // GoRabbitConsumer is a struct that represents the consumer.
 // It is used to represent the consumer.
 type GoRabbitConsumer struct {
@@ -148,15 +154,32 @@ func (r *Client) Publish(
 		return fmt.Errorf("gorabbit: encode message: %w", err)
 	}
 
+	pub := r.publishing(opt, uid, msg)
+	dones := make([]func(error), 0, len(r.settings.publishHooks))
+	for _, hook := range r.settings.publishHooks {
+		if done := hook(ctx, opt.Topic, &pub); done != nil {
+			dones = append(dones, done)
+		}
+	}
+	err = r.publishAttempts(ctx, log, opt.Topic, uid, pub, attempts, interval)
+	for i := len(dones) - 1; i >= 0; i-- {
+		dones[i](err)
+	}
+	return err
+}
+
+// publishAttempts sends pub up to attempts times, interval apart.
+func (r *Client) publishAttempts(ctx context.Context, log *zap.Logger, topic, uid string, pub amqp091.Publishing, attempts int, interval time.Duration) error {
+	var err error
 	for attempt := 1; attempt <= attempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		log.Info("publishing topic", zap.Int("attempt", attempt), zap.String("messageId", uid), zap.String("topic", opt.Topic))
+		log.Info("publishing topic", zap.Int("attempt", attempt), zap.String("messageId", uid), zap.String("topic", topic))
 
 		var ch *amqp091.Channel
 		if ch, err = r.publishChannel(ctx); err == nil {
-			err = ch.PublishWithContext(ctx, r.settings.exchange, opt.Topic, false, false, r.publishing(opt, uid, msg))
+			err = ch.PublishWithContext(ctx, r.settings.exchange, topic, false, false, pub)
 		}
 		if err == nil {
 			log.Info("message published", zap.String("messageId", uid))
@@ -207,36 +230,49 @@ const (
 
 // handleDelivery runs the handler for one message and, with manual ack,
 // settles it. A panic in the handler is recovered and logged with its stack,
-// and the next message is handled.
-func (r *Client) handleDelivery(ctx context.Context, topics map[string]ConsumerFunc, msg amqp091.Delivery) {
-	log := gologger.FromContext(ctx, r.log).With(zap.String("messageId", msg.MessageId), zap.String("topic", msg.RoutingKey))
-	out := r.runHandler(log, topics, msg)
+// and the next message is handled. Consume hooks wrap the handler.
+func (r *Client) handleDelivery(ctx context.Context, queue string, handlers map[string]HandlerFunc, msg amqp091.Delivery) {
+	ctx = gologger.WithFields(ctx, zap.String("messageId", msg.MessageId), zap.String("topic", msg.RoutingKey))
+	dones := make([]func(error), 0, len(r.settings.consumeHooks))
+	for _, hook := range r.settings.consumeHooks {
+		var done func(error)
+		ctx, done = hook(ctx, queue, msg)
+		if done != nil {
+			dones = append(dones, done)
+		}
+	}
+	log := gologger.FromContext(ctx, r.log)
+	out, err := r.runHandler(ctx, log, handlers, msg)
 	if r.settings.manualAck {
 		settle(log, msg, out)
 	}
+	for i := len(dones) - 1; i >= 0; i-- {
+		dones[i](err)
+	}
 }
 
-func (r *Client) runHandler(log *zap.Logger, topics map[string]ConsumerFunc, msg amqp091.Delivery) (out outcome) {
+// runHandler returns how handling ended and, unless it succeeded, why.
+func (r *Client) runHandler(ctx context.Context, log *zap.Logger, handlers map[string]HandlerFunc, msg amqp091.Delivery) (out outcome, err error) {
 	defer func() {
 		if rc := recover(); rc != nil {
 			log.Error("consumer panic", zap.Any("panic", rc), zap.ByteString("stack", debug.Stack()))
-			out = failed
+			out, err = failed, fmt.Errorf("gorabbit: handler panic: %v", rc)
 		}
 	}()
 
 	log.Info("consuming message")
 
-	consume := topics[msg.RoutingKey]
-	if consume == nil {
+	handle := handlers[msg.RoutingKey]
+	if handle == nil {
 		log.Error("consumer not found")
-		return poison
+		return poison, fmt.Errorf("gorabbit: no handler for topic %q", msg.RoutingKey)
 	}
 
 	if r.withMessageEncryption {
 		decrypted, err := r.cr.decrypt(string(msg.Body))
 		if err != nil {
 			log.Error("decrypt message failed", zap.Error(err))
-			return poison
+			return poison, fmt.Errorf("gorabbit: decrypt message: %w", err)
 		}
 		msg.Body = decrypted
 	}
@@ -245,11 +281,11 @@ func (r *Client) runHandler(log *zap.Logger, topics map[string]ConsumerFunc, msg
 		log.Info("message payload", zap.ByteString("body", msg.Body))
 	}
 
-	if err := consume(msg); err != nil {
+	if err := handle(ctx, msg); err != nil {
 		log.Error("consume message failed", zap.Error(err))
-		return failed
+		return failed, err
 	}
-	return handled
+	return handled, nil
 }
 
 // settle acknowledges a message by outcome: ack on success, one requeue
