@@ -157,6 +157,55 @@ err := rbt.ConsumeQueues(ctx,
 With `Concurrency` above 1, messages from that queue can be handled out of
 order. With manual ack, the prefetch is raised to at least `Concurrency`.
 
+## Handlers with a context
+
+A handler in `Queue.Handlers` also gets a `context.Context`:
+
+```go
+err := rbt.ConsumeQueues(ctx, gorabbit.Queue{
+	Name: "orders",
+	Handlers: map[string]gorabbit.HandlerFunc{
+		"order.created": func(ctx context.Context, msg amqp091.Delivery) error {
+			return orders.Create(ctx, msg.Body) // database calls get ctx
+		},
+	},
+})
+```
+
+- The context is cancelled when consuming stops, and carries the `messageId`
+  and `topic` log fields for `gologger.FromContext`. With
+  [gootel](../gootel/README.md#rabbitmq) it also carries the publisher's trace.
+- `Topics` and `Handlers` can be mixed in one queue, but a routing key may be
+  in only one of them. Retries, manual ack, dead-lettering and panic
+  recovery work the same for both.
+
+## Hooks
+
+`WithPublishHook` and `WithConsumeHook` run your code around every message,
+for tracing, metrics or auditing. gootel's `RabbitHooks` is built on them.
+
+```go
+rbt, err := gorabbit.Open(ctx, cfg, log,
+	gorabbit.WithPublishHook(func(ctx context.Context, topic string, msg *amqp091.Publishing) func(error) {
+		msg.Headers = amqp091.Table{"tenant": tenantFrom(ctx)} // runs before the first attempt
+		return func(err error) { recordPublish(topic, err) }  // after the last attempt
+	}),
+	gorabbit.WithConsumeHook(func(ctx context.Context, queue string, msg amqp091.Delivery) (context.Context, func(error)) {
+		ctx = withTenant(ctx, msg.Headers["tenant"]) // the handler gets this ctx
+		return ctx, func(err error) { recordHandled(queue, err) }
+	}),
+)
+```
+
+- A publish hook runs once per `Publish`, after the message is encoded (an
+  encode error skips the hooks), and may change the message. Its returned
+  function, which may be nil, gets the final result after retries.
+- A consume hook runs for each message before the handler and returns the
+  handler's context. Its returned function gets `nil`, the handler's error,
+  an error for a panic, or why the message couldn't be handled (no handler,
+  undecryptable).
+- Hooks run in the order given; their returned functions run in reverse.
+
 ## Reconnect
 
 Reconnection is on by default.
@@ -197,6 +246,7 @@ default in the next major version.
 | `WithAEAD()` | off (AES-CFB) | publish with AES-GCM, which detects tampering; needs `Secret` |
 | `WithPublishTimeout(d)` | 10s | time limit for all attempts of one `Publish`; `0` = only the caller's context |
 | `WithAMQPConfig(fn)` | none | adjust the driver config, e.g. heartbeat or TLS |
+| `WithPublishHook(h)`, `WithConsumeHook(h)` | none | run code around each publish or handled message (see [Hooks](#hooks)) |
 
 ## Lifecycle
 

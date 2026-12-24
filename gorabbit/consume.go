@@ -22,6 +22,10 @@ type Queue struct {
 	Name string
 	// Topics maps each routing key bound to the queue to its handler.
 	Topics map[string]ConsumerFunc
+	// Handlers maps routing keys to handlers that also get a context. A
+	// queue may use Topics, Handlers or both, but a routing key may appear
+	// in only one of them.
+	Handlers map[string]HandlerFunc
 	// Concurrency is how many messages of this queue are handled at once.
 	// The default, 1, keeps messages in order; higher values can handle them
 	// out of order.
@@ -157,7 +161,7 @@ func (r *Client) subscribe(ch *amqp091.Channel, queues []Queue, start func(Queue
 		if err != nil {
 			return fmt.Errorf("gorabbit: declare queue %q: %w", q.Name, err)
 		}
-		for topic := range q.Topics {
+		for topic := range q.handlers() {
 			if err := ch.QueueBind(declared.Name, topic, s.exchange, false, nil); err != nil {
 				return fmt.Errorf("gorabbit: bind queue %q to %q: %w", declared.Name, topic, err)
 			}
@@ -178,6 +182,7 @@ func (r *Client) subscribe(ch *amqp091.Channel, queues []Queue, start func(Queue
 }
 
 func (r *Client) consumeMessages(ctx context.Context, q Queue, msgs <-chan amqp091.Delivery) error {
+	handlers := q.handlers()
 	for {
 		select {
 		case <-ctx.Done():
@@ -189,7 +194,7 @@ func (r *Client) consumeMessages(ctx context.Context, q Queue, msgs <-chan amqp0
 			if !ok {
 				return fmt.Errorf("gorabbit: delivery channel closed for queue %q", q.Name)
 			}
-			r.handleDelivery(ctx, q.Topics, msg)
+			r.handleDelivery(ctx, q.Name, handlers, msg)
 		}
 	}
 }
@@ -214,14 +219,32 @@ func validateQueues(queues []Queue) error {
 			return errors.New("gorabbit: queue name is required")
 		case seen[q.Name]:
 			return fmt.Errorf("gorabbit: queue %q listed twice", q.Name)
-		case len(q.Topics) == 0:
+		case len(q.Topics)+len(q.Handlers) == 0:
 			return fmt.Errorf("gorabbit: queue %q has no topics", q.Name)
 		case q.Concurrency < 0:
 			return fmt.Errorf("gorabbit: queue %q has negative concurrency", q.Name)
 		}
+		for topic := range q.Handlers {
+			if _, ok := q.Topics[topic]; ok {
+				return fmt.Errorf("gorabbit: queue %q has topic %q in both Topics and Handlers", q.Name, topic)
+			}
+		}
 		seen[q.Name] = true
 	}
 	return nil
+}
+
+// handlers merges Topics and Handlers into one map of context-aware
+// handlers. validateQueues rejects a topic that is in both.
+func (q Queue) handlers() map[string]HandlerFunc {
+	all := make(map[string]HandlerFunc, len(q.Topics)+len(q.Handlers))
+	for topic, consume := range q.Topics {
+		all[topic] = func(_ context.Context, msg amqp091.Delivery) error { return consume(msg) }
+	}
+	for topic, handle := range q.Handlers {
+		all[topic] = handle
+	}
+	return all
 }
 
 // Listen starts legacy consumers and returns once subscriptions are ready.

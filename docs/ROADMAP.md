@@ -26,7 +26,7 @@ The goal is that a new service's `main.go` is about 30 lines and holds no boiler
 | N3 | gomail builds messages with the standard library; `WithSMTPOptions`; `Text`, `Cc`, `Bcc`, `ReplyTo`, `Inline` | **Done**: merged in PRs #45 and #46 |
 | N4 | `gostorage.Bucket` for gominio and gos3: put, get, stat, delete, list, presign | **Done**: merged in PR #48 |
 | N7 | v4 plan written down (no code; no date) | **Done**: merged in PR #50 |
-| N5 | `gootel`: OpenTelemetry traces and metrics for Fiber, gohttp, GORM, Redis (RabbitMQ next) | Part 1 merged in PR #52; part 2 in review: PR #53 |
+| N5 | `gootel`: OpenTelemetry traces and metrics for Fiber, gohttp, GORM, Redis and RabbitMQ | Parts 1 and 2 merged in PRs #52 and #53; part 3 in review: PR #54 |
 
 Update this table in the PR that changes it.
 
@@ -255,7 +255,7 @@ Decided with the maintainer (2026-12-24):
 - One conformance suite (`internal/storagetest`) runs against both clients in the MinIO integration tests.
 - gos3's upload manager stays until `feature/s3/transfermanager` reaches v1 (v0.6.10 on 2026-12-24). The gos3 `Put` uses the manager too, since a plain `PutObject` can't stream a reader that can't seek over plain HTTP.
 
-### N5. Observability (part 1 merged in PR #52, part 2 in review, PR #53)
+### N5. Observability (parts 1 and 2 merged in PRs #52 and #53, part 3 in review, PR #54)
 
 Nothing exported traces or metrics. Logs carried `requestId`, but there were no spans across Fiber, gohttp, GORM, Redis and RabbitMQ.
 
@@ -266,7 +266,10 @@ Decided with the maintainer (2026-12-24):
 - Three PRs:
   1. The package, incoming HTTP (`Middleware`, wrapping `github.com/gofiber/contrib/v3/otel`, plus `traceId` and `spanId` log fields), outgoing HTTP (`Transport`, wrapping `otelhttp`) and `WithLogFields`.
   2. Postgres and Redis. `gorm.io/plugin/opentelemetry` imports the ClickHouse and MySQL drivers (13 modules, about 66 packages in every service importing `gootel`), so `gootel` has its own small GORM plugin on the OTel API instead (decided 2026-12-24). Redis uses redisotel. Both leave values out of spans by default (`WithQueryValues`, `redisotel.WithDBStatement(true)` to opt in). Part 2 also adds the README's production setup section.
-  3. RabbitMQ: trace context in message headers. gorabbit's `ConsumerFunc` has no `context.Context`, so this needs a gorabbit API addition, to be discussed first.
+  3. RabbitMQ: trace context in message headers. Decided 2026-12-25:
+     - gorabbit gets `HandlerFunc func(ctx, msg) error` and `Queue.Handlers` next to `Topics`, since `ConsumerFunc` has no context; a routing key in both maps is a config error.
+     - gorabbit gets OTel-free hooks, `WithPublishHook` (may set headers, told the final result) and `WithConsumeHook` (returns the handler's context, told the outcome), and `gootel.RabbitHooks()` is built on them.
+     - v4 gives `ConsumerFunc` a context and merges `Handlers` back into `Topics` (see N7).
 
 ### N6. MinIO and SMTP integration tests (merged, PR #43)
 
@@ -313,6 +316,8 @@ Removing gomail's two dialer functions drops the `gopkg.in/gomail.v2` dependency
 **Storage only through gostorage.** One way to do each thing: `Bucket(name)` replaces
 - gominio's `UploadFile`, `GetObject`, `GetFile`, `ExtractFileInfo` and `MExtractFileInfo`;
 - gos3's `UploadFile`, `GetFile` and `PresignGet`.
+
+**gorabbit handlers.** `ConsumerFunc` becomes `func(ctx context.Context, msg amqp091.Delivery) error`, so `Queue.Topics` handlers get a context, and `Queue.Handlers` and `HandlerFunc` (added in N5) go. Decided 2026-12-25.
 
 **goencrypt.**
 - `New(secret, opts...)` returns `(GoEncrypt, error)` instead of panicking on a bad key length. `MustNew` keeps the panicking form for startup code.

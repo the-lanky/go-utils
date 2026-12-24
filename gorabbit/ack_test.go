@@ -68,7 +68,7 @@ func TestManualAckSettlement(t *testing.T) {
 			r.cr = initCrypto("0123456789abcdef")
 		}
 		ack := &fakeAck{}
-		r.handleDelivery(context.Background(), topics, amqp091.Delivery{
+		r.handleDelivery(context.Background(), "q", Queue{Topics: topics}.handlers(), amqp091.Delivery{
 			Acknowledger: ack, RoutingKey: c.topic, Redelivered: c.redelivered, Body: []byte("not-ciphertext"),
 		})
 		if len(ack.calls) != 1 || ack.calls[0] != c.want {
@@ -80,9 +80,9 @@ func TestManualAckSettlement(t *testing.T) {
 func TestAutoAckDoesNotSettle(t *testing.T) {
 	r := newTestRbt()
 	ack := &fakeAck{}
-	r.handleDelivery(context.Background(), map[string]ConsumerFunc{
+	r.handleDelivery(context.Background(), "q", Queue{Topics: map[string]ConsumerFunc{
 		"err": func(amqp091.Delivery) error { return errors.New("failed") },
-	}, amqp091.Delivery{Acknowledger: ack, RoutingKey: "err"})
+	}}.handlers(), amqp091.Delivery{Acknowledger: ack, RoutingKey: "err"})
 	if len(ack.calls) != 0 {
 		t.Fatalf("auto-ack mode settled the message: %v", ack.calls)
 	}

@@ -3,10 +3,12 @@ package gootel_test
 import (
 	"context"
 
+	"github.com/rabbitmq/amqp091-go"
 	"github.com/the-lanky/go-utils/v3/db/gopostgres"
 	"github.com/the-lanky/go-utils/v3/goapp"
 	"github.com/the-lanky/go-utils/v3/gohttp"
 	"github.com/the-lanky/go-utils/v3/gootel"
+	"github.com/the-lanky/go-utils/v3/gorabbit"
 	"github.com/the-lanky/go-utils/v3/goredis"
 	"go.uber.org/zap"
 )
@@ -48,4 +50,20 @@ func ExampleRedis() {
 	}
 	// One span per command; arguments are left out.
 	_ = gootel.Redis(rdb.Client())
+}
+
+func ExampleRabbitHooks() {
+	ctx := context.Background()
+	rbt, err := gorabbit.Open(ctx, gorabbit.GoRabbitConfiguration{Host: "localhost", Port: "5672"}, zap.NewNop(),
+		gootel.RabbitHooks()...)
+	if err != nil {
+		return
+	}
+	// Handlers in Queue.Handlers get the publisher's trace in ctx.
+	_ = rbt.ConsumeQueues(ctx, gorabbit.Queue{
+		Name: "orders",
+		Handlers: map[string]gorabbit.HandlerFunc{
+			"order.created": func(ctx context.Context, msg amqp091.Delivery) error { return nil },
+		},
+	})
 }

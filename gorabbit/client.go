@@ -38,6 +38,9 @@ type settings struct {
 	publishTimeout time.Duration
 	// aead makes Publish encrypt with AES-GCM.
 	aead bool
+	// publishHooks and consumeHooks run in the order they were given.
+	publishHooks []PublishHook
+	consumeHooks []ConsumeHook
 }
 
 // Option customizes Open.
@@ -119,6 +122,32 @@ func withReconnectBackoff(min, max time.Duration) Option {
 // WithAMQPConfig adjusts the driver options before each connection is opened.
 func WithAMQPConfig(configure func(*amqp091.Config)) Option {
 	return func(s *settings) { s.configure = append(s.configure, configure) }
+}
+
+// PublishHook is called once per Publish, after the message is encoded and
+// before the first attempt. It may change msg, for example to add headers,
+// and returns a function, which may be nil, that is told the final result
+// after any retries. gootel uses it to add trace context.
+type PublishHook func(ctx context.Context, topic string, msg *amqp091.Publishing) (done func(err error))
+
+// ConsumeHook is called for each delivery before its handler runs. It
+// returns the context the handler gets, which must derive from ctx, and a
+// function, which may be nil, that is told the outcome: nil when the handler
+// succeeded, its error, an error for a panic, or the reason the message
+// couldn't be handled (no handler, undecryptable). gootel uses it to
+// continue the publisher's trace.
+type ConsumeHook func(ctx context.Context, queue string, msg amqp091.Delivery) (context.Context, func(err error))
+
+// WithPublishHook adds h to every Publish. Hooks run in the order given.
+func WithPublishHook(h PublishHook) Option {
+	return func(s *settings) { s.publishHooks = append(s.publishHooks, h) }
+}
+
+// WithConsumeHook adds h to every delivery that Consume and ConsumeQueues
+// handle. Hooks run in the order given; each gets the context the previous
+// one returned.
+func WithConsumeHook(h ConsumeHook) Option {
+	return func(s *settings) { s.consumeHooks = append(s.consumeHooks, h) }
 }
 
 // Open connects to RabbitMQ and opens a publishing channel.
