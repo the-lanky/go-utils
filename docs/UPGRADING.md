@@ -216,7 +216,7 @@ notice:
 - The deprecated `SendMail` sends the same way as `Mailer.Send`, so it now
   stops after the mailer's timeout (10 seconds).
 
-### Unexpected errors no longer reach the client (next release)
+### Unexpected errors no longer reach the client (v3.3.1)
 
 A service that never called `goerror.RegisterGoFiberError` answered an
 unexpected error with its full text in `data`. It now gets the same response
