@@ -1,15 +1,19 @@
 package goerror
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gofiber/fiber/v3"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 func newTestApp() *fiber.App {
@@ -62,5 +66,38 @@ func TestErrorHandler(t *testing.T) {
 		if res.StatusCode != c.wantStatus || body.Message != c.wantMsg || body.Type != c.wantType {
 			t.Errorf("%s: got %d %+v, want %d %q %q", c.path, res.StatusCode, body, c.wantStatus, c.wantMsg, c.wantType)
 		}
+	}
+}
+
+// A service that never calls RegisterGoFiberError must not send the text of
+// an unexpected error to the client, only to the log.
+func TestErrorHandlerHidesUnexpectedErrorWithoutRegistration(t *testing.T) {
+	previous := errDict
+	t.Cleanup(func() { errDict = previous })
+	errDict = &GoFiberErrorDictionary{}
+
+	const secret = "secret detail"
+	var logs bytes.Buffer
+	core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&logs), zap.ErrorLevel)
+	app := fiber.New(fiber.Config{ErrorHandler: NewErrorHandler(zap.New(core))})
+	app.Get("/plain", func(c fiber.Ctx) error { return errors.New(secret) })
+
+	res, err := app.Test(httptest.NewRequest(http.MethodGet, "/plain", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const want = `{"message":"An unknown error occurred","data":null,"code":0,"type":"Internal Server Error"}`
+	if res.StatusCode != http.StatusInternalServerError || string(raw) != want {
+		t.Errorf("got %d %s, want 500 %s", res.StatusCode, raw, want)
+	}
+
+	if !strings.Contains(logs.String(), secret) {
+		t.Errorf("log lost the underlying error: %s", logs.String())
 	}
 }

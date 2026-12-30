@@ -82,10 +82,6 @@ func ComposeClientError(code GoFiberErrorCode, err error) *GoFiberErrorCommon {
 
 		ori2 := fmt.Sprintf("%+v", err)
 		et = &ori2
-
-		if code == UNKNOWN_ERROR {
-			sm = ori2
-		}
 	}
 
 	if oe == nil {
