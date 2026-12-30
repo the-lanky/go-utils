@@ -216,6 +216,14 @@ notice:
 - The deprecated `SendMail` sends the same way as `Mailer.Send`, so it now
   stops after the mailer's timeout (10 seconds).
 
+### Unexpected errors no longer reach the client (next release)
+
+A service that never called `goerror.RegisterGoFiberError` answered an
+unexpected error with its full text in `data`. It now gets the same response
+as every other service: HTTP 500, `"An unknown error occurred"` instead of
+`"Unknown error"`, and `data` set to `null`. The error is still logged. Clients
+that read the error text from `data` need the log instead.
+
 ## Deprecated in v3
 
 These still work, but each package now has an error-returning `Open`, a
