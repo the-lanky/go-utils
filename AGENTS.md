@@ -17,7 +17,7 @@ These come from the existing packages (`db/gopostgres`, `goredis`, `goapp`):
 
 - `Open(ctx, cfg, log, opts...) (T, error)` is the main constructor. `New(...)` does the same but calls `log.Fatal`, for startup code.
 - Clients have `Ping(ctx) error` and a `Close` method, so `goapp.Register` can health-check and close them.
-- The logger is an optional `*zap.Logger`. When it's nil, build one with `gologger.NewLogger` and never replace the global `gologger.Logger`.
+- The logger is an optional `*zap.Logger`. When it's nil, build one with `gologger.Fallback(component, opts...)` and never replace the global `gologger.Logger`.
 - Log through `gologger.FromContext(ctx, log)` so the `requestId` from `gomiddleware.RequestID` is carried along. Use typed zap fields, set `component` with `log.Named("GoX")`, and keep messages short.
 - Config structs carry `mapstructure` tags (and `default:"..."` where useful) so `goconfig` and Viper can fill them.
 - Errors returned over HTTP go through `goerror.ComposeClientError` and the code dictionary in `fiber/goerror`.
